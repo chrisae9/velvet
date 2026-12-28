@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControl, FormControlLabel, InputLabel, Link, MenuItem, Radio, RadioGroup, Select, TextField, Typography } from "@mui/material";
 import { ResendEmail } from "../account/AccountDialog";
 import { passwordErrorText } from "../account/PasswordPrompt";
+import { ForgotPassword } from "../account/ForgotPassword";
 import { SignInFlow } from "../account/SignInFlow";
 import type { Plan } from "../core/generated/Plan";
 import { type BillingSession, type DeviceMode, EngineError, type Me } from "../engine/rpc";
@@ -9,7 +10,7 @@ import { openBilling } from "../app/hashRoute";
 import { OnboardingCard } from "../onboarding/Welcome";
 import { useEngine } from "../state/EngineProvider";
 import { type Subscriber, SubscriptionStatus, usePlan, useStripePage } from "./Subscription";
-import { ELSEWHERE, ENCRYPTED, FREE, HEADING, type Interval, NOT_THERE, WHERE, choiceText, consentText, countryName, isRunning, offerText } from "./text";
+import { CANCEL, ELSEWHERE, ENCRYPTED, FREE, HEADING, type Interval, NOT_THERE, NO_SALES, NO_STRIPE, WHERE, WITHDRAW, choiceText, consentText, countryName, isRunning, offerText } from "./text";
 
 /** How often, and how many times, the account is read again after Stripe's page: Stripe tells the server a moment later. */
 const RECHECK_MS = 2000;
@@ -20,7 +21,7 @@ const codeOf = (e: unknown) => (e instanceof EngineError ? e.code : undefined);
 function errorText(e: unknown): string {
   switch (codeOf(e)) {
     case "billing_unavailable":
-      return "Couldn't reach Stripe. Try again in a moment.";
+      return NO_STRIPE;
     case "code_invalid":
       return "This link is no longer valid.";
     case "already_subscribed":
@@ -28,7 +29,7 @@ function errorText(e: unknown): string {
     case "country_unavailable":
       return NOT_THERE;
     case "not_found":
-      return "This server doesn't sell subscriptions.";
+      return NO_SALES;
     default:
       return passwordErrorText(e);
   }
@@ -171,7 +172,7 @@ export function BillingPage({ back, code, mode, onLeave }: { back: boolean; code
   } else if (billing === undefined) {
     body = (
       <>
-        <Alert severity="error">This server doesn&apos;t sell subscriptions.</Alert>
+        <Alert severity="error">{NO_SALES}</Alert>
         {close("Back to Velvet")}
       </>
     );
@@ -267,6 +268,7 @@ function SignIn({
       </Typography>
       <TextField label="Email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} fullWidth size="small" autoFocus disabled={busy} />
       <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} fullWidth size="small" disabled={busy} />
+      <ForgotPassword key={email} server={null} email={email} disabled={busy} onError={setError} />
       {error !== null && <Alert severity="error">{errorText(error)}</Alert>}
       <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end", flexWrap: "wrap" }}>
         <Button onClick={onLeave} disabled={busy}>
@@ -280,6 +282,14 @@ function SignIn({
         <Button type="submit" variant="contained" disabled={!engine || busy || email.trim() === "" || password === ""}>
           Sign in
         </Button>
+      </Box>
+      <Box sx={{ display: "flex", columnGap: 2, flexWrap: "wrap" }}>
+        <Link href="#/cancel" variant="body2">
+          {CANCEL.link}
+        </Link>
+        <Link href="#/withdraw" variant="body2">
+          {WITHDRAW.title}
+        </Link>
       </Box>
     </Box>
   );

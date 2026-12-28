@@ -14,7 +14,6 @@ import {
   FormHelperText,
   IconButton,
   InputAdornment,
-  Link,
   Radio,
   RadioGroup,
   TextField,
@@ -30,6 +29,7 @@ import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
 import { Icon } from "../app/Icon";
 import { ExportButton } from "../settings/ImportExport";
+import { ForgotPassword } from "./ForgotPassword";
 import { StrengthMeter, longEnough } from "./StrengthMeter";
 import { errorText } from "../lib/errorText";
 
@@ -119,7 +119,6 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
   const [error, setError] = useState<string | null>(null);
   // The account has no subscription; this site has the page for it when it is this site's server.
   const [unsubscribed, setUnsubscribed] = useState(false);
-  const [forgot, setForgot] = useState<"idle" | "sending" | "sent">("idle");
   // Bumped by every op and by Back: an answer for an older one is dropped.
   const generation = useRef(0);
   // The worker holds a sign-in (a session) for this flow.
@@ -239,19 +238,6 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     onBack();
   };
 
-  const forgotPassword = async () => {
-    if (!engine) return;
-    setForgot("sending");
-    setError(null);
-    try {
-      await engine.call({ op: "resetRequest", server, email });
-      setForgot("sent");
-    } catch (e) {
-      setForgot("idle");
-      setError(signInErrorText(e));
-    }
-  };
-
   const status = (text: string) => busy && <BusyStatus text={text} />;
   const errorLine = error && (
     <Alert
@@ -346,10 +332,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
       type="email"
       autoComplete="username"
       value={email}
-      onChange={(e) => {
-        setEmail(e.target.value);
-        setForgot("idle");
-      }}
+      onChange={(e) => setEmail(e.target.value)}
       fullWidth
       size="small"
       disabled={busy}
@@ -410,19 +393,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
         {serverField}
         {emailField}
         {passwordField("current-password")}
-        {known?.smtp && (
-          <Box>
-            {forgot === "sent" ? (
-              <Typography variant="body2" role="status">
-                If that address has an account, we sent it a link.
-              </Typography>
-            ) : (
-              <Link component="button" type="button" variant="body2" disabled={busy || forgot === "sending" || email.trim() === ""} onClick={() => void forgotPassword()}>
-                Forgot password?
-              </Link>
-            )}
-          </Box>
-        )}
+        {known?.smtp && <ForgotPassword key={email} server={server} email={email} disabled={busy} onError={(e) => setError(e === null ? null : signInErrorText(e))} />}
         {status("Signing in…")}
         {errorLine}
         {buttons(

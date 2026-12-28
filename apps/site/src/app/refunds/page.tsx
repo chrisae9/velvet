@@ -12,8 +12,9 @@ export default function Refunds() {
     <Article title="Refunds and canceling" dated>
       <h2>Canceling</h2>
       <p>
-        Cancel any time in Settings under Account and devices, through Link with the email address you paid with, or by emailing <Email />. Sync keeps working until the end of the
-        time you&apos;ve paid for, and you aren&apos;t charged again. Cancel during the {policy.trialDays}-day free trial and you pay nothing.
+        Cancel any time in Settings under Account and devices, through Link with the email address you paid with, or by emailing <Email />. If you can&apos;t sign in, the app&apos;s
+        sign-in page for subscriptions can email you a link to cancel. Sync keeps working until the end of the time you&apos;ve paid for, and you aren&apos;t charged again.
+        Cancel during the {policy.trialDays}-day free trial and you pay nothing.
       </p>
 
       <h2>Refunds</h2>
@@ -36,7 +37,7 @@ export default function Refunds() {
       <h2>If you live in the EU or UK</h2>
       <p>
         You may have a legal right to change your mind within 14 days of buying, and again after some renewals. Our policy adds to that right and never replaces it. To use it,
-        email us and say that you withdraw from the contract. You don&apos;t have to give a reason.
+        choose Withdraw from contract next to your subscription in Settings, or on the app&apos;s sign-in page for subscriptions, or email us. You don&apos;t have to give a reason.
       </p>
       <p>Wherever you live, you keep any refund right that your local law gives you.</p>
       <Contact />

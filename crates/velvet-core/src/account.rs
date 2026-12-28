@@ -501,22 +501,50 @@ impl<H: Http> AccountApi<H> {
 
     /// The address of the payment page for `order`.
     pub async fn checkout(&self, session: &Session, order: &Order) -> Result<String> {
-        self.page(session, "billing/checkout", json!(order)).await
+        self.page(Some(session), "billing/checkout", json!(order))
+            .await
     }
 
     /// The address of the page to manage the subscription; `open`: straight at
     /// its `cancel` or `card` step.
     pub async fn portal(&self, session: &Session, open: Option<&str>) -> Result<String> {
-        self.page(session, "billing/portal", json!({ "open": open }))
+        self.page(Some(session), "billing/portal", json!({ "open": open }))
             .await
     }
 
-    async fn page(&self, session: &Session, path: &str, body: serde_json::Value) -> Result<String> {
+    /// Asks for an email with a link to cancel (always accepted).
+    pub async fn cancel_request(&self, email: &str) -> Result<()> {
+        let body = json!({ "email": email });
+        self.send("POST", "billing/cancel/request", None, Some(body))
+            .await?;
+        Ok(())
+    }
+
+    /// The address of the page to cancel, with the token from the emailed link.
+    pub async fn cancel(&self, token: &str) -> Result<String> {
+        self.page(None, "billing/cancel", json!({ "token": token }))
+            .await
+    }
+
+    /// Withdraws from the contract; `email` gets a receipt.
+    pub async fn withdraw(&self, name: &str, email: &str) -> Result<()> {
+        let body = json!({ "name": name, "email": email });
+        self.send("POST", "billing/withdraw", None, Some(body))
+            .await?;
+        Ok(())
+    }
+
+    async fn page(
+        &self,
+        session: Option<&Session>,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<String> {
         #[derive(Deserialize)]
         struct Page {
             url: String,
         }
-        let resp = self.send("POST", path, Some(session), Some(body)).await?;
+        let resp = self.send("POST", path, session, Some(body)).await?;
         let Page { url } = parse(&resp)?;
         // The apps open it.
         match url.starts_with("https://") {

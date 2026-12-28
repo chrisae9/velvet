@@ -16,7 +16,7 @@ use ring::hmac;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
-use velvet_server::accounts::db::{Account, SessionKind};
+use velvet_server::accounts::db::{Account, EmailPurpose, SessionKind};
 use velvet_server::accounts::scopes::Scopes;
 use velvet_server::mail::{Mail, Mailer, MemoryMailer};
 use velvet_server::{Config, ManualClock, SignupMode, StripeConfig, VelvetServer};
@@ -635,6 +635,152 @@ async fn the_portal_opens_at_the_step_asked_for() {
     assert_eq!(step(&forms[0]), None);
 }
 
+/// The mails, once there are `n` of them.
+async fn mails(mailer: &MemoryMailer, n: usize) -> Vec<Mail> {
+    for _ in 0..100 {
+        if mailer.sent().len() >= n {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // One too many would come right after.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sent = mailer.sent();
+    assert_eq!(sent.len(), n, "{sent:?}");
+    sent
+}
+
+#[tokio::test]
+async fn an_emailed_link_opens_the_cancel_step_without_signing_in() {
+    let b = billed().await;
+    let until = now_ms() + 30 * DAY_MS;
+    let (account, _) = b.subscribed(subscription("active", until)).await;
+    let (other, _) = b.account().await;
+    let before = b.mailer.sent().len();
+    let ask = async |email: &str| {
+        let body = json!({ "email": email });
+        call(&b.server, "POST", "billing/cancel/request", None, body).await
+    };
+    // The answer is the same with a subscription, without one, and without an account.
+    let same = (202, Value::Null);
+    assert_eq!(ask(&other.email).await, same);
+    assert_eq!(ask("nobody@example.com").await, same);
+    assert_eq!(ask(&account.email.to_uppercase()).await, same);
+    let mail = mails(&b.mailer, before + 1).await.pop().unwrap();
+    assert_eq!(mail.to, account.email);
+    let link = format!("{WEB_URL}/#/cancel?token=");
+    let token = mail.body.split_once(&link).expect("a link").1;
+    let token = token.split_whitespace().next().unwrap().to_string();
+
+    let open = async |path: &str, body: Value| call(&b.server, "POST", path, None, body).await;
+    // Twice: the page may have to be opened again.
+    for _ in 0..2 {
+        b.calls();
+        let (status, page) = open("billing/cancel", json!({ "token": token })).await;
+        assert_eq!(status, 200, "{page}");
+        let form = &b.calls()[0].1;
+        assert_eq!(form["customer"], "cus_1");
+        assert_eq!(form["flow_data[type]"], "subscription_cancel");
+        assert_eq!(form["return_url"], format!("{WEB_URL}/#/cancel/done"));
+    }
+    // It is good for nothing else, and no other link is good for this.
+    let (status, _) = open(
+        "reset/confirm",
+        json!({ "token": token, "new_password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(open("verify", json!({ "token": token })).await.0, 400);
+    let hour = now_ms() + 3_600_000;
+    let reset = b
+        .server
+        .db
+        .create_email_token(account.id, EmailPurpose::Reset, hour, now_ms())
+        .await
+        .unwrap();
+    for bad in [reset.1.as_str(), "x"] {
+        let (status, e) = open("billing/cancel", json!({ "token": bad })).await;
+        assert_eq!((status, &e["error"]), (400, &json!("token_invalid")));
+    }
+    b.clock.advance(Duration::from_secs(2 * 3600));
+    let late = open("billing/cancel", json!({ "token": token })).await;
+    assert_eq!(late.0, 400);
+
+    // One address gets a few an hour, whoever asks.
+    for _ in 0..4 {
+        assert_eq!(ask(&account.email).await, same);
+    }
+    mails(&b.mailer, before + 3).await;
+}
+
+#[tokio::test]
+async fn a_withdrawal_goes_to_support_and_gets_a_receipt() {
+    let b = billed().await;
+    let (account, _) = b
+        .subscribed(subscription("active", now_ms() + 30 * DAY_MS))
+        .await;
+    let before = b.mailer.sent().len();
+    b.calls();
+    let send = async |name: &str, email: &str| {
+        let body = json!({ "name": name, "email": email });
+        call(&b.server, "POST", "billing/withdraw", None, body).await
+    };
+    let same = (202, Value::Null);
+    assert_eq!(send("Ana https://evil.com", &account.email).await, same);
+    let sent = mails(&b.mailer, before + 2).await;
+    let [notice, receipt] = &sent[before..] else {
+        unreachable!()
+    };
+    assert_eq!(notice.to, "help@example.com");
+    assert_eq!(receipt.to, account.email);
+    for mail in [notice, receipt] {
+        assert!(
+            mail.body.contains("Name: Ana https evil. com\n"),
+            "{mail:?}"
+        );
+        assert!(mail.body.contains(&format!("Email: {}\n", account.email)));
+        assert!(mail.body.contains(" UTC\n"));
+    }
+    // Without an account: the same, so that nobody learns who has one.
+    assert_eq!(send("Bo", "nobody@example.com").await, same);
+    mails(&b.mailer, before + 4).await;
+    // Nobody proved who they are, so nothing changes at Stripe.
+    assert_eq!(b.calls().len(), 0);
+
+    for (name, email) in [
+        ("Ana", "x"),
+        ("", "a@example.com"),
+        ("123", "a@example.com"),
+    ] {
+        assert_eq!(send(name, email).await.0, 400);
+    }
+    for _ in 0..2 {
+        assert_eq!(send("Bo", "nobody@example.com").await, same);
+    }
+    assert_eq!(send("Bo", "nobody@example.com").await.0, 429);
+}
+
+#[tokio::test]
+async fn a_withdrawal_that_doesnt_reach_support_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let mailer = Arc::new(Flaky::default());
+    let m = mailer.clone();
+    let clock = Arc::new(ManualClock::default());
+    let build = move |cfg| VelvetServer::with_mailer(cfg, m, clock).unwrap();
+    let s = TestServer::start_built(dir.path(), settings("http://127.0.0.1:9"), build).await;
+    let body = json!({ "name": "Ana", "email": "ana@example.com" });
+    let broken = |on| mailer.broken.store(on, std::sync::atomic::Ordering::SeqCst);
+    broken(true);
+    let (status, e) = call(&s, "POST", "billing/withdraw", None, body.clone()).await;
+    assert_eq!((status, &e["error"]), (502, &json!("mail_failed")));
+    broken(false);
+    assert_eq!(
+        call(&s, "POST", "billing/withdraw", None, body).await.0,
+        202
+    );
+    mails(&mailer.inner, 2).await;
+}
+
 #[tokio::test]
 async fn a_webhook_only_makes_the_server_ask() {
     let b = billed().await;
@@ -956,7 +1102,13 @@ async fn without_billing_nothing_shows() {
     );
     // As any unknown path.
     let unknown = call(&s, "POST", "nothing", token, json!({})).await;
-    for path in ["billing/checkout", "billing/portal"] {
+    for path in [
+        "billing/checkout",
+        "billing/portal",
+        "billing/cancel",
+        "billing/cancel/request",
+        "billing/withdraw",
+    ] {
         assert_eq!(call(&s, "POST", path, token, json!({})).await, unknown);
     }
     let plan = call(&s, "GET", "billing/plan", None, Value::Null).await;

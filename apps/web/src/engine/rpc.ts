@@ -153,6 +153,11 @@ export type Request = { id: number } & (
    */
   | { op: "billingOpen"; session: BillingSession | null; shown: Shown; order: Order }
   | { op: "billingOpen"; session: BillingSession | null; shown: Shown; manage: "cancel" | "card" | null }
+  /** These need no sign-in, and never say whether an address has an account. The first emails a link to cancel. */
+  | { op: "billingCancelRequest"; email: string }
+  /** The address of Stripe's page to cancel, with the emailed link's token. */
+  | { op: "billingCancel"; token: string }
+  | { op: "billingWithdraw"; name: string; email: string }
   | { op: "sessions" }
   /** `sessionId`: a `SessionInfo` id (`id` is the request's own). */
   | { op: "revokeSession"; sessionId: number }
@@ -162,7 +167,8 @@ export type Request = { id: number } & (
   | { op: "changePassword"; current: string; next: string; revoke: number[] }
   | { op: "verifyResend" }
   | { op: "verifyEmail"; token: string }
-  | { op: "resetRequest"; server: string; email: string }
+  /** `server`: null for this site's. */
+  | { op: "resetRequest"; server: string | null; email: string }
   | { op: "resetConfirm"; token: string; password: string }
   /** A pairing code for another device (resolves to `{code, expiresMs}`). */
   | { op: "pairCode" }

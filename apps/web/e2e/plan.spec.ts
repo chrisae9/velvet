@@ -355,3 +355,97 @@ test("deleting the account warns about the subscription first", async ({ freshPa
   await button(page, "Delete account").click();
   await expect(page.getByRole("dialog", { name: "Delete account?" }).getByRole("alert")).toContainText(/trial|subscription/i);
 });
+
+/** The link in the newest email, once there are `n` of them. */
+async function emailed(n: number, link: RegExp): Promise<string> {
+  await expect.poll(() => sink.messages.length, { timeout: 15_000 }).toBe(n);
+  const text = sink.messages.at(-1)!.replace(/=\r?\n/g, "").replace(/=3D/g, "=");
+  return link.exec(text)![0];
+}
+
+test("without signing in, an emailed link leads to Stripe's page to cancel", async ({ freshPage: page, browser }) => {
+  await open(page);
+  const email = await confirmedAccount(page);
+  subscribe(email, "active", 20);
+  accounts("UPDATE accounts SET stripe_customer = 'cus_1' WHERE email = ?", email);
+  const before = sink.messages.length;
+  const other = await (await browser.newContext()).newPage();
+  try {
+    await open(other);
+    const opened: unknown[] = [];
+    await other.route("**/account/api/billing/cancel", (r) => {
+      opened.push(r.request().postDataJSON());
+      return r.fulfill({ json: { url: STRIPE } });
+    });
+    await go(other, "#/billing");
+    await other.getByRole("link", { name: "Cancel without signing in" }).click();
+    const said = other.getByText("If that address has a subscription, we sent it a link.");
+    // Someone without an account reads the same.
+    for (const address of ["nobody@example.test", email]) {
+      await other.getByRole("textbox", { name: "Email" }).fill(address);
+      await button(other, "Send link").click();
+      await expect(said).toBeVisible();
+      await button(other, "Close").click();
+      await go(other, "#/cancel");
+    }
+    const hash = await emailed(before + 1, /#\/cancel\?token=[\w-]+/);
+    await go(other, hash);
+    await button(other, "Cancel subscription").click();
+    await other.waitForURL(STRIPE);
+    expect(opened).toEqual([{ token: hash.split("=")[1] }]);
+    await openApp(other, { paired: false });
+    await go(other, "#/cancel/done");
+    await expect(other.getByText("If you cancelled, sync works until")).toBeVisible();
+    // The real server refuses a link it didn't send.
+    await other.unroute("**/account/api/billing/cancel");
+    await go(other, "#/cancel?token=x");
+    await button(other, "Cancel subscription").click();
+    await expect(other.getByRole("alert")).toHaveText("This link is invalid or has expired.");
+  } finally {
+    await other.context().close();
+  }
+});
+
+test("withdrawing takes a name, an address and a second look, and sends a receipt", async ({ freshPage: page }) => {
+  await open(page);
+  const email = await confirmedAccount(page);
+  subscribe(email, "active", 20);
+  const before = sink.messages.length;
+  await openApp(page, { paired: false });
+  await go(page, "#/withdraw");
+  await expect(page.getByText("Up to 14 days after your first payment, we cancel your subscription")).toBeVisible();
+  // Signed in: the address is there.
+  await expect(page.getByRole("textbox", { name: "Email of your account" })).toHaveValue(email);
+  await page.getByRole("textbox", { name: "Name" }).fill("Ana Maria");
+  await button(page, "Continue").click();
+  await expect(page.getByText("I withdraw from my contract for Velvet Tasks Sync.")).toBeVisible();
+  expect(sink.messages).toHaveLength(before);
+  await button(page, "Back").click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Ana Maria");
+  await button(page, "Continue").click();
+  await button(page, "Confirm withdrawal").click();
+  await expect(page.getByText("We got your withdrawal and emailed you a receipt.")).toBeVisible();
+  await expect.poll(() => sink.messages.length, { timeout: 15_000 }).toBe(before + 2);
+  const to = (address: string) => sink.messages.slice(before).filter((m) => new RegExp(`^To: .*${address}`, "im").test(m));
+  expect(to("help@example.test")).toHaveLength(1);
+  expect(to(email)[0]).toContain("Name: Ana Maria");
+});
+
+test("a forgotten password can be reset from the billing page", async ({ freshPage: page, browser }) => {
+  await open(page);
+  const email = await confirmedAccount(page);
+  const before = sink.messages.length;
+  const other = await (await browser.newContext()).newPage();
+  try {
+    await open(other);
+    await go(other, "#/billing");
+    const forgot = button(other, "Forgot password?");
+    await expect(forgot).toBeDisabled();
+    await other.getByRole("textbox", { name: "Email" }).fill(email);
+    await forgot.click();
+    await expect(other.getByText("If that address has an account, we sent it a link.")).toBeVisible();
+    await emailed(before + 1, /#\/reset\?token=[\w-]+/);
+  } finally {
+    await other.context().close();
+  }
+});

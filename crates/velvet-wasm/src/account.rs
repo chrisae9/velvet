@@ -313,6 +313,31 @@ impl VelvetWasm {
             .map_err(js_err)
     }
 
+    #[wasm_bindgen(js_name = billingCancelRequest)]
+    pub async fn billing_cancel_request(server: String, email: String) -> Res<()> {
+        server_api(&server)?
+            .cancel_request(&email)
+            .await
+            .map_err(js_err)
+    }
+
+    /// The address of the page to cancel, with the token from the emailed link.
+    #[wasm_bindgen(js_name = billingCancel)]
+    pub async fn billing_cancel(server: String, link_token: String) -> Res<String> {
+        server_api(&server)?
+            .cancel(&link_token)
+            .await
+            .map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = billingWithdraw)]
+    pub async fn billing_withdraw(server: String, name: String, email: String) -> Res<()> {
+        server_api(&server)?
+            .withdraw(&name, &email)
+            .await
+            .map_err(js_err)
+    }
+
     #[wasm_bindgen(js_name = resetRequest)]
     pub async fn reset_request(server: String, email: String) -> Res<()> {
         server_api(&server)?
