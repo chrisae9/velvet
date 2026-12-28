@@ -59,13 +59,16 @@ export default function Terms() {
           why you get a reminder before each one. The <a href={links.refunds}>refund policy</a> has the details.
         </li>
         <li>That limit doesn&apos;t apply where the law gives you more, or where these terms promise a refund.</li>
+        <li>
+          Deleting your account cancels your subscription right away. The time left isn&apos;t refunded, unless you&apos;re within the 14 days above.
+        </li>
       </ul>
 
       <h2>After your subscription ends</h2>
       <p>Your tasks always stay on your devices. On our server, counted from a few days after the end of your subscription:</p>
       <ul>
         <li>
-          <strong>First 30 days:</strong> your devices still receive changes, but new changes aren&apos;t uploaded.
+          <strong>First 30 days:</strong> new changes stay on each device until you renew. A device with no new changes can still get what was synced before.
         </li>
         <li>
           <strong>After 30 days:</strong> sync is off.
