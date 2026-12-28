@@ -268,6 +268,27 @@ void main() {
     expect(r.sync.lastSynced, DateTime(2026, 12, 3, 13));
   });
 
+  test('a message comes and goes with its status', () async {
+    final r = Rig();
+    await r.init(mode: DeviceMode.synced);
+    SyncFailureDto lapsed(String message) => SyncFailureDto(
+      problem: SyncProblemDto.subscriptionLapsed,
+      restored: false,
+      message: message,
+    );
+    for (final said in ['one', 'two']) {
+      r.engine
+        ..fail('syncSession', const VelvetException('not_subscribed', ''))
+        ..answer('whySyncFailed', lapsed(said));
+      await r.sync.syncNow();
+      expect(r.sync.status, SyncStatus.subscriptionLapsed);
+      expect(r.sync.message, said);
+    }
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.idle);
+    expect(r.sync.message, isNull);
+  });
+
   test('refusals_set_their_status', () async {
     final r = await rig(DeviceMode.synced);
     Future<SyncStatus> after(VelvetException e, [void Function()? more]) async {

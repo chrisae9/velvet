@@ -490,7 +490,7 @@ async fn signed_in(
             bail!("This account already has tasks: enter its 24 words or its key.")
         }
         Ok(found) => found,
-        Err(e @ VelvetError::SyncRejected(_)) => {
+        Err(e @ (VelvetError::SyncRejected(_) | VelvetError::NotSubscribed)) => {
             return Err(rejected_why(engine, server, &signed.session, client_id, e).await);
         }
         Err(e) => return Err(e.into()),
@@ -538,7 +538,7 @@ async fn signed_in(
             let url = session_url(server, &signed.session);
             match engine.upload_to_server(cfg).await {
                 Err(VelvetError::InvalidInput(_))
-                    if probe(&url, client_id).await == ServerProbe::HasData =>
+                    if probe(&url, client_id).await == Ok(ServerProbe::HasData) =>
                 {
                     bail!(
                         "This server already has your account's tasks: run `velvet login` without `--upload`."
@@ -908,7 +908,7 @@ async fn sync_error(engine: &Engine, dir: &Path, s: &SessionSync, e: VelvetError
             }
             anyhow!(SIGNED_OUT)
         }
-        VelvetError::SyncRejected(_) => {
+        VelvetError::SyncRejected(_) | VelvetError::NotSubscribed => {
             rejected_why(engine, &s.server, &s.session, s.client_id, e).await
         }
         VelvetError::RotationInProgress => anyhow!(
@@ -941,6 +941,9 @@ async fn rejected_why(
         return e.into();
     };
     let why = why_sync_failed(engine, &api, session, client_id, (&e).into()).await;
+    if let Some(message) = why.message {
+        return anyhow!(message);
+    }
     match why.problem {
         SyncProblem::SignedOut if why.restored => anyhow!(
             "Your server was restored to before you changed your key. Run `velvet login` to put your tasks back."
@@ -2468,12 +2471,24 @@ mod tests {
     /// `rejected_why` against a canned account API: `me` (unverified, the
     /// same client id), `info` and `sessions` (the caller's scopes).
     fn rejected_with(email_confirmation: bool, scopes: &str) -> String {
+        let e = VelvetError::SyncRejected("the server answered 403".into());
+        refused_with(e, "null", email_confirmation, scopes)
+    }
+
+    /// The same for the error `e`, with `billing` in `me`.
+    fn refused_with(
+        e: VelvetError,
+        billing: &str,
+        email_confirmation: bool,
+        scopes: &str,
+    ) -> String {
+        let billing = billing.to_string();
         let id = Uuid::new_v4();
         let scopes = scopes.to_string();
         let url = velvet_core::test_support::http_server(move |path| {
             let body = if path.ends_with("/me") {
                 format!(
-                    r#"{{"email":"e@example.test","email_verified":false,"client_id":"{id}","key_format":2}}"#
+                    r#"{{"email":"e@example.test","email_verified":false,"client_id":"{id}","key_format":2,"billing":{billing}}}"#
                 )
             } else if path.ends_with("/info") {
                 format!(
@@ -2491,7 +2506,6 @@ mod tests {
         });
         let server = ServerUrl::parse(&url).unwrap();
         let session = Session::new("a".repeat(43)).unwrap();
-        let e = VelvetError::SyncRejected("the server answered 403".into());
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2521,6 +2535,16 @@ mod tests {
         let other = rejected_with(false, r#"["sync","account:read"]"#);
         assert_eq!(other, "sync rejected: the server answered 403");
         assert_eq!(rejected_with(true, r#"["sync","account:read"]"#), CONFIRM);
+    }
+
+    #[test]
+    fn without_a_subscription_it_says_what_the_server_says() {
+        let e = VelvetError::NotSubscribed;
+        let billing = r#"{"sync":"off","sync_message":"Sync is paused."}"#;
+        let said = refused_with(e.clone(), billing, true, r#"["sync"]"#);
+        assert_eq!(said, "Sync is paused.");
+        let said = refused_with(e.clone(), "null", true, r#"["sync"]"#);
+        assert_eq!(said, e.to_string());
     }
 
     #[test]

@@ -24,6 +24,9 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "Sync paused: your encryption key is being replaced.";
     case "rotation_unfinished":
       return "Your last key replacement didn't finish. Cancel it to keep syncing.";
+    case "subscription_required":
+    case "subscription_lapsed":
+      return s.message ?? "You need a subscription to sync.";
     case "disabled":
       return "This account is disabled. Ask the server's operator.";
     case "update_required":
@@ -48,6 +51,8 @@ export const syncNeedsAction = (s: SyncState): boolean => {
     case "signed_out":
     case "email_unconfirmed":
     case "rotation_unfinished":
+    case "subscription_required":
+    case "subscription_lapsed":
     case "disabled":
     case "update_required":
     case "moved":
@@ -72,11 +77,11 @@ export function useNow(ms = 30_000): number {
 }
 
 /** Whether clicking the top-bar indicator opens Settings (where the person can act) instead of syncing. */
-export const syncOpensSettings = (s: SyncState): boolean => s.status === "signed_out";
+export const syncOpensSettings = (s: SyncState): boolean => s.status === "signed_out" || s.status === "subscription_required" || s.status === "subscription_lapsed";
 
 /**
- * Top-bar sync indicator: a spinner while syncing, offline and error icons, else a quiet cloud. Click syncs now, or,
- * signed out, opens Settings (`onSettings`) to sign in again.
+ * Top-bar sync indicator: a spinner while syncing, offline and error icons, else a quiet cloud. Click syncs now, or
+ * opens Settings (`onSettings`) where the person has to act there ({@link syncOpensSettings}).
  */
 export function SyncStatus({ onSettings }: { onSettings(): void }) {
   const engine = useEngine();

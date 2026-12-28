@@ -149,6 +149,22 @@ pub struct Me {
     pub uid: Option<Uuid>,
     pub client_id: Uuid,
     pub key_format: u8,
+    /// `None` on a server without subscriptions.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub billing: Option<Billing>,
+}
+
+/// The account's subscription, in [`Me`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Billing {
+    /// What the server allows: `on`, `read_only`, `off`, or `never` (it was
+    /// never subscribed).
+    pub sync: String,
+    /// What to tell the person while sync isn't `on`, in the server's words.
+    #[serde(default)]
+    pub sync_message: Option<String>,
 }
 
 /// One entry of `GET sessions`.
@@ -925,13 +941,21 @@ mod tests {
             uid: None,
             client_id: Uuid::nil(),
             key_format: 2,
+            billing: None,
         };
         let v = serde_json::to_value(&me).unwrap();
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(
             keys,
-            ["client_id", "email", "email_verified", "key_format", "uid"]
+            [
+                "billing",
+                "client_id",
+                "email",
+                "email_verified",
+                "key_format",
+                "uid"
+            ]
         );
         assert_eq!(v["key_format"], json!(2));
         assert_eq!(v["client_id"], json!(Uuid::nil().to_string()));

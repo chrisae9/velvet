@@ -14,7 +14,7 @@ const NEW_KEY = "n".repeat(43);
 
 const err = (kind: string, message = kind, code?: string) => new Error(JSON.stringify({ kind, message, ...(code && { code }) }));
 
-const why = (problem: SyncProblem, restored = false): SyncFailure => ({ problem, restored, account_now: null });
+const why = (problem: SyncProblem, restored = false): SyncFailure => ({ problem, restored, account_now: null, message: null });
 
 const me = (client_id: string): Me => ({ email: "a@example.test", email_verified: true, client_id, key_format: 2 });
 
@@ -104,6 +104,15 @@ describe("syncAttempt", () => {
     });
     expect(await syncAttempt(f.deps)).toEqual({ status: "disabled" });
     expect(asked).toEqual([[SERVER, signedIn.session, ID, "account", "account_disabled"]]);
+    expect(f.kv.has("session")).toBe(true);
+  });
+
+  it("without a subscription it carries what the server says, and stays signed in", async () => {
+    const f = fakes(signedIn, {
+      syncSession: () => Promise.reject(err("not_subscribed")),
+      whySyncFailed: () => Promise.resolve({ ...why("subscription_lapsed"), message: "Sync is paused." }),
+    });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "subscription_lapsed", message: "Sync is paused." });
     expect(f.kv.has("session")).toBe(true);
   });
 

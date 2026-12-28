@@ -31,6 +31,10 @@ class SyncController extends ChangeNotifier {
   final Duration syncLimit;
 
   SyncStatus status;
+
+  /// What to show for [status] instead of the app's own words, from the
+  /// server ([Attempt.message]).
+  String? message;
   DateTime? lastSynced;
 
   /// Set by a `history_mismatch` and kept while a later sync runs (its status
@@ -88,9 +92,10 @@ class SyncController extends ChangeNotifier {
     }
   }
 
-  void _setStatus(SyncStatus s) {
-    if (_disposed || s == status) return;
+  void _setStatus(SyncStatus s, [String? text]) {
+    if (_disposed || s == status && text == message) return;
     status = s;
+    message = text;
     if (s != SyncStatus.syncing) {
       _mismatch = s == SyncStatus.historyMismatch;
     }
@@ -215,7 +220,7 @@ class SyncController extends ChangeNotifier {
       tell = true;
     }
     final before = status;
-    _setStatus(a.status);
+    _setStatus(a.status, a.message);
     if (tell && before == status && !_disposed) notifyListeners();
     if (a.changed && !_synced.isClosed) _synced.add(null);
   }

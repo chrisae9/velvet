@@ -223,6 +223,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         status: attempt.status,
         lastSyncedMs: attempt.synced ? Date.now() : syncState.lastSyncedMs,
         ...(attempt.restored !== undefined && { restored: attempt.restored }),
+        ...(attempt.message !== undefined && { message: attempt.message }),
       },
       attempt,
     );

@@ -29,11 +29,14 @@ describe("a sync that failed for another reason", () => {
 describe("the account statuses", () => {
   const at = (status: SyncState["status"]): SyncState => ({ status, lastSyncedMs: null });
   it("ask for action, except a key replacement in progress", () => {
-    for (const s of ["signed_out", "email_unconfirmed", "rotation_unfinished", "disabled", "update_required", "moved"] as const) expect(syncNeedsAction(at(s))).toBe(true);
+    for (const s of ["signed_out", "email_unconfirmed", "rotation_unfinished", "subscription_required", "subscription_lapsed", "disabled", "update_required", "moved"] as const) expect(syncNeedsAction(at(s))).toBe(true);
     expect(syncNeedsAction(at("rotation_in_progress"))).toBe(false);
   });
-  it("open Settings from the indicator only when signed out", () => {
-    expect(syncOpensSettings(at("signed_out"))).toBe(true);
+  it("without a subscription, say what the server says", () => {
+    expect(syncText({ status: "subscription_lapsed", lastSyncedMs: 1, message: "Sync is paused." }, 2)).toBe("Sync is paused.");
+  });
+  it("open Settings from the indicator only where the person acts there", () => {
+    for (const s of ["signed_out", "subscription_required", "subscription_lapsed"] as const) expect(syncOpensSettings(at(s))).toBe(true);
     for (const s of ["idle", "offline", "email_unconfirmed", "disabled", "update_required", "moved"] as const) expect(syncOpensSettings(at(s))).toBe(false);
   });
 });

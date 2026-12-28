@@ -40,7 +40,9 @@ fn cfg(key: &Account, server: &str) -> SyncConfig {
 
 /// [`probe`] of `key`'s session route with `server` as the base.
 async fn probe_at(key: &Account, server: &str) -> ServerProbe {
-    probe(&session_url(&url(server), &key.session), key.client_id).await
+    probe(&session_url(&url(server), &key.session), key.client_id)
+        .await
+        .unwrap()
 }
 
 /// Two servers; the second holds the first one's account without its data
@@ -116,14 +118,16 @@ async fn probe_has_data_and_no_data() {
 
 #[tokio::test]
 async fn probe_unreachable() {
-    let p = probe(&url("http://127.0.0.1:1"), Uuid::new_v4()).await;
+    let p = probe(&url("http://127.0.0.1:1"), Uuid::new_v4())
+        .await
+        .unwrap();
     assert_eq!(p, ServerProbe::Unreachable);
 }
 
 #[tokio::test]
 async fn probe_html_200_is_not_a_sync_server() {
     let base = http_server(|_| page("200 OK", "text/html", "<html>hello</html>"));
-    let p = probe(&url(&base), Uuid::new_v4()).await;
+    let p = probe(&url(&base), Uuid::new_v4()).await.unwrap();
     assert_eq!(p, ServerProbe::NotASyncServer);
 }
 
@@ -132,7 +136,7 @@ async fn probe_html_200_is_not_a_sync_server() {
 #[tokio::test]
 async fn probe_404_page_is_no_data() {
     let base = http_server(|_| page("404 Not Found", "text/html", "<html>nope</html>"));
-    let p = probe(&url(&base), Uuid::new_v4()).await;
+    let p = probe(&url(&base), Uuid::new_v4()).await.unwrap();
     assert_eq!(p, ServerProbe::NoData);
 }
 
@@ -140,15 +144,22 @@ async fn probe_404_page_is_no_data() {
 #[tokio::test]
 async fn probe_410_is_has_data() {
     let base = http_server(|_| page("410 Gone", "text/plain", ""));
-    let p = probe(&url(&base), Uuid::new_v4()).await;
+    let p = probe(&url(&base), Uuid::new_v4()).await.unwrap();
     assert_eq!(p, ServerProbe::HasData);
 }
 
 #[tokio::test]
 async fn probe_refused() {
     let base = http_server(|_| page("403 Forbidden", "text/plain", "unknown x-client-id"));
-    let p = probe(&url(&base), Uuid::new_v4()).await;
+    let p = probe(&url(&base), Uuid::new_v4()).await.unwrap();
     assert_eq!(p, ServerProbe::Refused);
+}
+
+#[tokio::test]
+async fn probe_402_is_an_error() {
+    let base = http_server(|_| page("402 Payment Required", "application/json", "{}"));
+    let e = probe(&url(&base), Uuid::new_v4()).await.unwrap_err();
+    assert_eq!(e, VelvetError::NotSubscribed);
 }
 
 #[tokio::test]

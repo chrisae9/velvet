@@ -35,6 +35,8 @@ export type Attempt = {
   /** This device's pending key settled in this attempt (see `Notice.keySettled`). */
   keySettled?: "adopted" | "dropped";
   restored?: true;
+  /** What to show for the status, when the server says (see `SyncState.message`). */
+  message?: string;
   /** A failure that isn't about the server (status `idle`): the worker logs it. */
   error?: ErrorBody;
 };
@@ -160,7 +162,7 @@ export async function settleAborted(
 async function failed(deps: SessionDeps, x: Signed, e: unknown): Promise<Attempt> {
   const body = toErrorBody(e);
   // (If even the core can't be asked, what failed is all there is to say.)
-  const { problem, restored } = await deps.whySyncFailed(x, body).catch((): SyncFailure => ({ problem: "error", restored: false, account_now: null }));
+  const { problem, restored, message } = await deps.whySyncFailed(x, body).catch((): SyncFailure => ({ problem: "error", restored: false, account_now: null, message: null }));
   switch (problem) {
     case "signed_out":
       if (restored) await deps.settings.put("serverRestored", true);
@@ -171,7 +173,7 @@ async function failed(deps: SessionDeps, x: Signed, e: unknown): Promise<Attempt
     case "error":
       return { status: problem, error: body };
     default:
-      return { status: problem };
+      return { status: problem, ...(message !== null && { message }) };
   }
 }
 

@@ -186,8 +186,9 @@ pub enum ServerProbe {
 /// `410 Gone`, which taskchampion-sync-server 0.7.1 answers for the nil
 /// parent once the account's early versions are dropped (or its history
 /// starts at a parent it never saw). `404` is no data, so a site that 404s
-/// everywhere looks like a server without the account.
-pub async fn probe(server: &ServerUrl, client_id: Uuid) -> ServerProbe {
+/// everywhere looks like a server without the account. The one error is
+/// [`VelvetError::NotSubscribed`].
+pub async fn probe(server: &ServerUrl, client_id: Uuid) -> Result<ServerProbe> {
     use taskchampion::server::GetVersionResult;
     let made = ServerConfig::Remote {
         url: server.as_str().to_string(),
@@ -198,13 +199,16 @@ pub async fn probe(server: &ServerUrl, client_id: Uuid) -> ServerProbe {
     .await;
     let mut tc = match made {
         Ok(s) => s,
-        Err(_) => return ServerProbe::NotASyncServer,
+        Err(_) => return Ok(ServerProbe::NotASyncServer),
     };
-    match tc.get_child_version(Uuid::nil()).await {
+    Ok(match tc.get_child_version(Uuid::nil()).await {
         Ok(GetVersionResult::NoSuchVersion) => ServerProbe::NoData,
         Ok(GetVersionResult::Version { .. }) => ServerProbe::HasData,
+        Err(e) if matches!(classify(&e), Kind::NotSubscribed) => {
+            return Err(VelvetError::NotSubscribed);
+        }
         Err(e) => probe_error(&e),
-    }
+    })
 }
 
 fn probe_error(e: &taskchampion::Error) -> ServerProbe {
@@ -294,7 +298,7 @@ async fn check_moved_at(
         return Ok(None);
     };
     let probed = ServerUrl(format!("{}{suffix}", new.as_str()));
-    Ok((probe(&probed, client_id).await == ServerProbe::HasData).then_some(new))
+    Ok((probe(&probed, client_id).await == Ok(ServerProbe::HasData)).then_some(new))
 }
 
 /// The new base a redirect points at, by [`check_moved_session`]'s rules,
@@ -710,6 +714,7 @@ pub(crate) fn map_sync_error(e: taskchampion::Error) -> VelvetError {
     match kind {
         Kind::SignedOut => VelvetError::SignedOut,
         Kind::Rotation => VelvetError::RotationInProgress,
+        Kind::NotSubscribed => VelvetError::NotSubscribed,
         Kind::Unreachable => VelvetError::SyncUnreachable(msg),
         Kind::Rejected => VelvetError::SyncRejected(msg),
         Kind::UnknownAccount => VelvetError::UnknownAccount(msg),
@@ -722,6 +727,7 @@ pub(crate) fn map_sync_error(e: taskchampion::Error) -> VelvetError {
 enum Kind {
     SignedOut,
     Rotation,
+    NotSubscribed,
     Unreachable,
     Rejected,
     UnknownAccount,
@@ -745,6 +751,7 @@ fn classify(e: &taskchampion::Error) -> Kind {
                 match code {
                     401 if on_session_route(s) => Kind::SignedOut,
                     423 if client_route(s).is_some() => Kind::Rotation,
+                    402 if client_route(s).is_some() => Kind::NotSubscribed,
                     401 | 403 => Kind::Rejected,
                     404 if client_route(s).is_some() => Kind::UnknownAccount,
                     // The server has versions for this account, but none
@@ -1045,7 +1052,7 @@ mod tests {
     fn sync_errors_never_carry_the_token() {
         let id = Uuid::new_v4();
         let u = format!("http://h/s/{TOKEN}/v1/client/get-child-version/{id}");
-        let mut errs: Vec<_> = [401, 403, 404, 410, 423, 500]
+        let mut errs: Vec<_> = [401, 402, 403, 404, 410, 423, 500]
             .iter()
             .map(|c| srv(&format!("{u} responded with {c} Status")))
             .collect();
@@ -1055,7 +1062,12 @@ mod tests {
             let shown = format!("{m}");
             assert!(!shown.contains(TOKEN), "{shown}");
             assert!(!format!("{m:?}").contains(TOKEN));
-            if !matches!(m, VelvetError::SignedOut | VelvetError::RotationInProgress) {
+            if !matches!(
+                m,
+                VelvetError::SignedOut
+                    | VelvetError::NotSubscribed
+                    | VelvetError::RotationInProgress
+            ) {
                 assert!(shown.contains("/s/<token>"), "{shown}");
             }
         }
@@ -1084,6 +1096,24 @@ mod tests {
             let e = srv(&format!("{u} responded with 423 Locked"));
             assert_eq!(map_sync_error(e), VelvetError::RotationInProgress);
         }
+    }
+
+    #[test]
+    fn status_402_is_not_subscribed() {
+        let id = Uuid::new_v4();
+        for route in [
+            format!("add-version/{id}"),
+            format!("get-child-version/{id}"),
+            "latest-version-id".to_string(),
+        ] {
+            let e = srv(&format!(
+                "http://h/s/{TOKEN}/v1/client/{route} responded with 402 Payment Required"
+            ));
+            assert_eq!(map_sync_error(e), VelvetError::NotSubscribed);
+        }
+        // Something else's 402 says nothing about a subscription.
+        let e = srv("http://h/ responded with 402 Payment Required");
+        assert!(matches!(map_sync_error(e), VelvetError::Storage(_)));
     }
 
     #[test]

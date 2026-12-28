@@ -3942,10 +3942,12 @@ impl SseDecode for crate::api::types::SyncFailureDto {
         let mut var_problem = <crate::api::types::SyncProblemDto>::sse_decode(deserializer);
         let mut var_restored = <bool>::sse_decode(deserializer);
         let mut var_accountNow = <Option<String>>::sse_decode(deserializer);
+        let mut var_message = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::SyncFailureDto {
             problem: var_problem,
             restored: var_restored,
             account_now: var_accountNow,
+            message: var_message,
         };
     }
 }
@@ -3962,9 +3964,11 @@ impl SseDecode for crate::api::types::SyncProblemDto {
             4 => crate::api::types::SyncProblemDto::EmailUnconfirmed,
             5 => crate::api::types::SyncProblemDto::RotationInProgress,
             6 => crate::api::types::SyncProblemDto::RotationUnfinished,
-            7 => crate::api::types::SyncProblemDto::Disabled,
-            8 => crate::api::types::SyncProblemDto::UpdateRequired,
-            9 => crate::api::types::SyncProblemDto::Error,
+            7 => crate::api::types::SyncProblemDto::SubscriptionRequired,
+            8 => crate::api::types::SyncProblemDto::SubscriptionLapsed,
+            9 => crate::api::types::SyncProblemDto::Disabled,
+            10 => crate::api::types::SyncProblemDto::UpdateRequired,
+            11 => crate::api::types::SyncProblemDto::Error,
             _ => unreachable!("Invalid variant for SyncProblemDto: {}", inner),
         };
     }
@@ -5637,6 +5641,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SyncFailureDto {
             self.problem.into_into_dart().into_dart(),
             self.restored.into_into_dart().into_dart(),
             self.account_now.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5663,9 +5668,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SyncProblemDto {
             Self::EmailUnconfirmed => 4.into_dart(),
             Self::RotationInProgress => 5.into_dart(),
             Self::RotationUnfinished => 6.into_dart(),
-            Self::Disabled => 7.into_dart(),
-            Self::UpdateRequired => 8.into_dart(),
-            Self::Error => 9.into_dart(),
+            Self::SubscriptionRequired => 7.into_dart(),
+            Self::SubscriptionLapsed => 8.into_dart(),
+            Self::Disabled => 9.into_dart(),
+            Self::UpdateRequired => 10.into_dart(),
+            Self::Error => 11.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -7203,6 +7210,7 @@ impl SseEncode for crate::api::types::SyncFailureDto {
         <crate::api::types::SyncProblemDto>::sse_encode(self.problem, serializer);
         <bool>::sse_encode(self.restored, serializer);
         <Option<String>>::sse_encode(self.account_now, serializer);
+        <Option<String>>::sse_encode(self.message, serializer);
     }
 }
 
@@ -7218,9 +7226,11 @@ impl SseEncode for crate::api::types::SyncProblemDto {
                 crate::api::types::SyncProblemDto::EmailUnconfirmed => 4,
                 crate::api::types::SyncProblemDto::RotationInProgress => 5,
                 crate::api::types::SyncProblemDto::RotationUnfinished => 6,
-                crate::api::types::SyncProblemDto::Disabled => 7,
-                crate::api::types::SyncProblemDto::UpdateRequired => 8,
-                crate::api::types::SyncProblemDto::Error => 9,
+                crate::api::types::SyncProblemDto::SubscriptionRequired => 7,
+                crate::api::types::SyncProblemDto::SubscriptionLapsed => 8,
+                crate::api::types::SyncProblemDto::Disabled => 9,
+                crate::api::types::SyncProblemDto::UpdateRequired => 10,
+                crate::api::types::SyncProblemDto::Error => 11,
                 _ => {
                     unimplemented!("");
                 }

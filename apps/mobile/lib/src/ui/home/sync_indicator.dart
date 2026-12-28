@@ -8,8 +8,13 @@ import '../../util/date_labels.dart';
 import '../scope.dart';
 
 /// The one-line description of [status] (the web's `syncText`, without the
-/// last-synced time). [restored]: `AppSettings.serverRestored`.
-String syncText(SyncStatus status, {bool restored = false}) => switch (status) {
+/// last-synced time). [restored]: `AppSettings.serverRestored`. [message]:
+/// `SyncController.message`.
+String syncText(
+  SyncStatus status, {
+  bool restored = false,
+  String? message,
+}) => switch (status) {
   SyncStatus.local => 'Sync is off on this device',
   SyncStatus.idle => 'Up to date',
   SyncStatus.syncing => 'Syncing…',
@@ -27,6 +32,8 @@ String syncText(SyncStatus status, {bool restored = false}) => switch (status) {
     'Sync paused: your encryption key is being replaced.',
   SyncStatus.rotationUnfinished =>
     "Your last key replacement didn't finish. Cancel it to keep syncing.",
+  SyncStatus.subscriptionRequired || SyncStatus.subscriptionLapsed =>
+    message ?? 'You need a subscription to sync.',
   SyncStatus.disabled => "This account is disabled. Ask the server's operator.",
   SyncStatus.updateRequired => 'Update Velvet to keep syncing',
 };
@@ -40,6 +47,8 @@ bool needsAction(SyncStatus status) => switch (status) {
   SyncStatus.signedOut ||
   SyncStatus.emailUnconfirmed ||
   SyncStatus.rotationUnfinished ||
+  SyncStatus.subscriptionRequired ||
+  SyncStatus.subscriptionLapsed ||
   SyncStatus.disabled ||
   SyncStatus.updateRequired => true,
   SyncStatus.local ||
@@ -80,7 +89,7 @@ class SyncIcon extends StatelessWidget {
           SyncStatus.idle => since == null ? 'Not synced yet' : 'Synced $since',
           SyncStatus.offline =>
             since == null ? 'Offline' : 'Offline · last synced $since',
-          _ => syncText(status),
+          _ => syncText(status, message: sync.message),
         };
         final icon = switch (status) {
           SyncStatus.syncing => Icons.sync,
@@ -142,7 +151,7 @@ class _SyncErrorState extends State<SyncError> {
                   SyncStatus.rejected || SyncStatus.historyMismatch =>
                     '${syncText(status)} Check Settings.',
                   // The account statuses: the web's words, verbatim.
-                  _ => syncText(status),
+                  _ => syncText(status, message: sync.message),
                 };
         }
         final text = _text;
