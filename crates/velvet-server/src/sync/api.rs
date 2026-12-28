@@ -42,7 +42,7 @@ use tracing::error;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::gate::{recheck_write, refuse};
+use crate::gate::{Refusal, recheck_write};
 
 /// The content type of history segments (opaque bytes).
 pub(crate) const HISTORY_SEGMENT_CONTENT_TYPE: &str =
@@ -71,10 +71,10 @@ pub(crate) struct SyncAccount(pub(crate) i64);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SenderSession(pub(crate) i64);
 
-/// The client id's account has a pending key rotation and this is its old
-/// id: add-version and add-snapshot answer `423`, reads pass.
+/// The account may read but not write now: add-version and add-snapshot
+/// answer with this refusal.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct WriteBlocked;
+pub(crate) struct WriteBlocked(pub(crate) Refusal);
 
 /// The version id in a path. Read by name, since the session route's
 /// `{token}` is a path parameter too.
@@ -127,8 +127,8 @@ async fn add_version(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if blocked.is_some() {
-        return rotation_in_progress();
+    if let Some(Extension(WriteBlocked(refusal))) = blocked {
+        return refusal.into_response();
     }
     if content_type(&headers) != HISTORY_SEGMENT_CONTENT_TYPE {
         return bad_request("Bad content-type");
@@ -277,8 +277,8 @@ async fn add_snapshot(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if blocked.is_some() {
-        return rotation_in_progress();
+    if let Some(Extension(WriteBlocked(refusal))) = blocked {
+        return refusal.into_response();
     }
     if content_type(&headers) != SNAPSHOT_CONTENT_TYPE {
         return bad_request("Bad content-type");
@@ -440,10 +440,6 @@ async fn read_body(body: Body) -> Result<Bytes, Response> {
 fn header_value(id: Uuid) -> HeaderValue {
     // A hyphenated UUID is always a valid header value.
     HeaderValue::from_str(&id.to_string()).expect("a UUID is a valid header value")
-}
-
-fn rotation_in_progress() -> Response {
-    refuse(StatusCode::LOCKED, "rotation_in_progress")
 }
 
 fn bad_request(msg: &'static str) -> Response {

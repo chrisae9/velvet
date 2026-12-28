@@ -1,9 +1,9 @@
 //! The gate in front of the sync protocol (`sync::api`). Every sync request
 //! comes through the session route, `<prefix>/s/{token}/v1/client/*`, and
-//! passes its check ([`session`]) before it reaches the handlers: the token
-//! is a live session of an enabled account, and `X-Client-Id` is that
-//! account's client id, or its pending rotation id when this session began
-//! the rotation. A session URL whose token was dropped,
+//! passes its check ([`session`]) before it reaches the handlers. The rules
+//! are in one place, [`access`]: the token is a live session of an enabled
+//! account, and `X-Client-Id` is that account's client id, or its pending
+//! rotation id when this session began the rotation. A session URL whose token was dropped,
 //! `<prefix>/s/v1/client/*`, answers `401 sign_in_required`
 //! ([`token_missing`]), as does 0.4's plain route, `<prefix>/v1/client/*`.
 //!
@@ -29,7 +29,7 @@ use tracing::{debug, error};
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::accounts::db::{Account, DbError, Lookup};
+use crate::accounts::db::{Account, DbError, Lookup, Rotation};
 use crate::accounts::scopes::Scopes;
 use crate::sync::api::{CLIENT_ID_HEADER, SenderSession, SyncAccount, SyncClient, WriteBlocked};
 
@@ -49,6 +49,57 @@ pub(crate) fn json_response(status: StatusCode, body: serde_json::Value) -> Resp
 /// A refusal: `status` with `{"error": code}`.
 pub(crate) fn refuse(status: StatusCode, code: &'static str) -> Response {
     json_response(status, serde_json::json!({ "error": code }))
+}
+
+/// Why a request is refused: the answer's status and code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Refusal(StatusCode, &'static str);
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        refuse(self.0, self.1)
+    }
+}
+
+/// What a session may do with a client id's synced copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    Full,
+    /// Reads pass; writes get the refusal.
+    ReadOnly(Refusal),
+    Refused(Refusal),
+}
+
+/// The rules for syncing `client` as `account`, for [`session`] and
+/// [`recheck_write`] alike. `session_live` is about session `session_id`,
+/// and `rotation` is the account's live one.
+fn access(
+    state: &AppState,
+    account: &Account,
+    session_id: i64,
+    session_live: bool,
+    rotation: Option<&Rotation>,
+    client: Uuid,
+) -> Access {
+    let refused = |status, code| Access::Refused(Refusal(status, code));
+    if account.disabled {
+        return refused(StatusCode::FORBIDDEN, "account_disabled");
+    }
+    if !session_live {
+        return refused(StatusCode::UNAUTHORIZED, "signed_out");
+    }
+    if state.unconfirmed(account) {
+        return refused(StatusCode::FORBIDDEN, "email_unconfirmed");
+    }
+    match rotation {
+        None if client == account.client_id => Access::Full,
+        Some(_) if client == account.client_id => {
+            Access::ReadOnly(Refusal(StatusCode::LOCKED, "rotation_in_progress"))
+        }
+        // The new id, while the session that began the rotation fills it.
+        Some(r) if r.pending_client_id == client && r.session_id == session_id => Access::Full,
+        _ => refused(StatusCode::FORBIDDEN, "wrong_client"),
+    }
 }
 
 /// `403 {"error": "missing_scope", "scope": <name>}` for a session without
@@ -75,13 +126,19 @@ fn db_failed(e: DbError) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-/// Passes the request on as `client`'s (of `account`), write-blocked if
-/// `blocked`.
-async fn pass(mut req: Request, next: Next, client: Uuid, account: i64, blocked: bool) -> Response {
+/// Passes the request on as `client`'s (of `account`), its writes refused
+/// with `blocked`.
+async fn pass(
+    mut req: Request,
+    next: Next,
+    client: Uuid,
+    account: i64,
+    blocked: Option<Refusal>,
+) -> Response {
     req.extensions_mut().insert(SyncClient(client));
     req.extensions_mut().insert(SyncAccount(account));
-    if blocked {
-        req.extensions_mut().insert(WriteBlocked);
+    if let Some(refusal) = blocked {
+        req.extensions_mut().insert(WriteBlocked(refusal));
     }
     next.run(req).await
 }
@@ -110,32 +167,29 @@ pub(crate) async fn session(
         Ok(None) => return refuse(StatusCode::UNAUTHORIZED, "signed_out"),
         Err(e) => return db_failed(e),
     };
-    if account.disabled {
-        return refuse(StatusCode::FORBIDDEN, "account_disabled");
-    }
-    if state.unconfirmed(&account) {
-        return refuse(StatusCode::FORBIDDEN, "email_unconfirmed");
-    }
+    let rotation = match state.db.live_rotation(account.id, now).await {
+        Ok(r) => r,
+        Err(e) => return db_failed(e),
+    };
+    // `lookup_session` finds only live sessions.
+    let allowed = access(
+        &state,
+        &account,
+        session.id,
+        true,
+        rotation.as_ref(),
+        client,
+    );
+    let blocked = match allowed {
+        Access::Full => None,
+        Access::ReadOnly(refusal) => Some(refusal),
+        Access::Refused(refusal) => return refusal.into_response(),
+    };
     // Every session has `sync` (`Db::create_session`); checked all the same,
     // with the account API's refusal.
     if !session.scopes.contains(Scopes::SYNC) {
         return missing_scope(Scopes::SYNC);
     }
-    let rotation = match state.db.live_rotation(account.id, now).await {
-        Ok(r) => r,
-        Err(e) => return db_failed(e),
-    };
-    let blocked = if client == account.client_id {
-        rotation.is_some()
-    } else if rotation.is_some_and(|r| {
-        r.pending_client_id == client
-            && r.account_id == session.account_id
-            && r.session_id == session.id
-    }) {
-        false
-    } else {
-        return refuse(StatusCode::FORBIDDEN, "wrong_client");
-    };
     if let Err(e) = state.db.touch_session(session.id, now).await {
         return db_failed(e);
     }
@@ -144,14 +198,11 @@ pub(crate) async fn session(
     pass(req, next, client, account.id, blocked).await
 }
 
-/// The gate's check again, for a write about to land: the gate ran before
-/// the body arrived, and since then the account may have been disabled, the
-/// sending session revoked (`403 account_disabled`, `401 signed_out`), or a
-/// rotation begun, replaced or committed. `client` must still be
-/// `account`'s id with no live rotation pending (else `423
-/// rotation_in_progress`), or the pending id of a live rotation `sender`
-/// began. Otherwise `403 wrong_client`, as the gate would answer now.
-/// Returns the account as it is now. Call it holding `client`'s lock
+/// The gate's check again ([`access`]), for a write about to land: the gate
+/// ran before the body arrived, and since then the account may have been
+/// disabled, the sending session revoked, or a rotation begun, replaced or
+/// committed. Refuses as the gate would now, or with a read-only account's
+/// refusal. Returns the account as it is now. Call it holding `client`'s lock
 /// (`AppState::sync_writes.write_for(client)`) until the write is done.
 pub(crate) async fn recheck_write(
     state: &AppState,
@@ -159,36 +210,23 @@ pub(crate) async fn recheck_write(
     sender: i64,
     client: Uuid,
 ) -> Result<Account, Response> {
-    let refused = || refuse(StatusCode::FORBIDDEN, "wrong_client");
     let Some(owner) = state.db.account_by_id(account).await.map_err(db_failed)? else {
-        return Err(refused());
+        return Err(refuse(StatusCode::FORBIDDEN, "wrong_client"));
     };
-    if owner.disabled {
-        return Err(refuse(StatusCode::FORBIDDEN, "account_disabled"));
-    }
     let now = state.now_ms();
-    if !state
+    let live = state
         .db
         .session_live(sender, now)
         .await
-        .map_err(db_failed)?
-    {
-        return Err(refuse(StatusCode::UNAUTHORIZED, "signed_out"));
-    }
+        .map_err(db_failed)?;
     let rotation = state
         .db
         .live_rotation(account, now)
         .await
         .map_err(db_failed)?;
-    if client == owner.client_id {
-        return match rotation {
-            None => Ok(owner),
-            Some(_) => Err(refuse(StatusCode::LOCKED, "rotation_in_progress")),
-        };
-    }
-    match rotation {
-        Some(r) if r.pending_client_id == client && r.session_id == sender => Ok(owner),
-        _ => Err(refused()),
+    match access(state, &owner, sender, live, rotation.as_ref(), client) {
+        Access::Full => Ok(owner),
+        Access::ReadOnly(refusal) | Access::Refused(refusal) => Err(refusal.into_response()),
     }
 }
 
