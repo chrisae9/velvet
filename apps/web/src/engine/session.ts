@@ -31,7 +31,7 @@ export type Attempt = {
   leftOut?: number;
   /** Changes the server had lost and this device put back. */
   putBack?: number;
-  /** This device's pending key settled in this attempt (see `SyncState.keySettled`). */
+  /** This device's pending key settled in this attempt (see `Notice.keySettled`). */
   keySettled?: "adopted" | "dropped";
   restored?: true;
   /** A failure that isn't about the server (status `idle`): the worker logs it. */

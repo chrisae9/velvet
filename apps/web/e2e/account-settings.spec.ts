@@ -491,7 +491,17 @@ test("a device puts back what the server lost, and says so", async ({ freshPage:
   await add(page, "After the loss");
   expect((await sync(page)).status).toBe("idle");
   await expect(page.getByText(/^The server was missing \d+ changes\. This device put them back\.$/)).toBeVisible();
-  expect((await sync(page)).putBack).toBeUndefined();
+  // Said once: the next sync has nothing to say.
+  const said = await page.evaluate(async () => {
+    const notices: unknown[] = [];
+    const off = window.__velvet!.on((e) => {
+      if (e.type === "notice") notices.push(e.notice);
+    });
+    await window.__velvet!.call({ op: "sync" });
+    off();
+    return notices;
+  });
+  expect(said).toEqual([]);
 
   // The account has them again: a new device sees them all.
   const b = await pairedDevice(page);

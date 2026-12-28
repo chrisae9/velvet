@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type SyncState, foldSyncState, syncStatusFor, toErrorBody } from "./rpc";
+import { syncStatusFor, toErrorBody } from "./rpc";
 
 describe("toErrorBody", () => {
   it("passes a known kind through", () => {
@@ -36,24 +36,5 @@ describe("syncStatusFor", () => {
   });
   it("shows any other failure as one, not as idle", () => {
     for (const kind of ["invalid_input", "unknown_account", "storage", "corrupt"] as const) expect(syncStatusFor(kind)).toBe("error");
-  });
-});
-
-describe("foldSyncState", () => {
-  const settled: SyncState = { status: "idle", lastSyncedMs: 1, keySettled: "adopted", applied: 2, leftOut: 1, putBack: 3 };
-  const syncing: SyncState = { status: "syncing", lastSyncedMs: 1 };
-
-  it("keeps an unrendered state's one-shot fields", () => {
-    expect(foldSyncState(settled, syncing, false)).toEqual({ status: "syncing", lastSyncedMs: 1, keySettled: "adopted", applied: 2, leftOut: 1, putBack: 3 });
-  });
-
-  it("drops them once that state was rendered", () => {
-    expect(foldSyncState(settled, syncing, true)).toBe(syncing);
-  });
-
-  it("the next state's own values win, and a local state takes none", () => {
-    expect(foldSyncState(settled, { ...syncing, keySettled: "dropped" }, false)).toEqual({ ...syncing, keySettled: "dropped", applied: 2, leftOut: 1, putBack: 3 });
-    const local: SyncState = { status: "local", lastSyncedMs: null };
-    expect(foldSyncState(settled, local, false)).toBe(local);
   });
 });

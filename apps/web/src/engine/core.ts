@@ -13,6 +13,7 @@ import {
   type JoinCheck,
   type JoinMode,
   type Me,
+  type Notice,
   type Request,
   type RotateOutcome,
   type ServerInfo,
@@ -125,28 +126,26 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   // Set once the engine is open: until then there is nothing to sync.
   let startup: StartupSync | undefined;
 
-  // A sync's one-shot notices (a settled pending key, changes added) when its result was voided by a newer state: they
-  // ride on the next state instead of being lost.
-  let carried: Pick<SyncState, "keySettled" | "applied" | "leftOut" | "putBack"> = {};
+  // What voided syncs did (see `exclusive`): said with the next state, unless the device left its account meanwhile.
+  let held: Notice = {};
 
-  function setSyncState(next: SyncState) {
-    if (carried.keySettled !== undefined || carried.applied !== undefined || carried.leftOut !== undefined || carried.putBack !== undefined) {
-      // Not onto a device that left its account: they'd be about a key it no longer has.
-      if (next.status !== "local") {
-        next = {
-          ...next,
-          ...(next.keySettled === undefined && carried.keySettled !== undefined && { keySettled: carried.keySettled }),
-          ...(next.applied === undefined && carried.applied !== undefined && { applied: carried.applied }),
-          ...(next.leftOut === undefined && carried.leftOut !== undefined && { leftOut: carried.leftOut }),
-          ...(next.putBack === undefined && carried.putBack !== undefined && { putBack: carried.putBack }),
-        };
-      }
-      carried = {};
-    }
+  /** Tells the pages the state, then what just happened (`did`), if anything did: as one notice, since a page shows only the last. */
+  function setSyncState(next: SyncState, did: Notice = {}) {
     syncState = next;
     broadcast({ type: "sync", state: syncState });
+    const notice = both(held, did);
+    held = {};
+    if (next.status !== "local" && Object.values(notice).some(Boolean)) broadcast({ type: "notice", notice });
     reconcileLive();
   }
+
+  /** Two notices as one; what the later one says wins. */
+  const both = (a: Notice, b: Notice): Notice => ({
+    applied: b.applied || a.applied,
+    leftOut: b.leftOut || a.leftOut,
+    putBack: b.putBack || a.putBack,
+    keySettled: b.keySettled ?? a.keySettled,
+  });
 
   // ---- the core, as the session modules take it ----
 
@@ -214,22 +213,18 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       started,
     });
     if (epoch !== keyEpoch) {
-      if (attempt.keySettled !== undefined) carried.keySettled = attempt.keySettled;
-      if (attempt.applied !== undefined) carried.applied = attempt.applied;
-      if (attempt.leftOut !== undefined) carried.leftOut = attempt.leftOut;
-      if (attempt.putBack !== undefined) carried.putBack = attempt.putBack;
+      held = both(held, attempt);
       return;
     }
     if (attempt.error) console.error("velvet worker: sync failed", attempt.error);
-    setSyncState({
-      status: attempt.status,
-      lastSyncedMs: attempt.synced ? Date.now() : syncState.lastSyncedMs,
-      ...(attempt.applied !== undefined && { applied: attempt.applied }),
-      ...(attempt.leftOut !== undefined && { leftOut: attempt.leftOut }),
-      ...(attempt.putBack !== undefined && { putBack: attempt.putBack }),
-      ...(attempt.keySettled !== undefined && { keySettled: attempt.keySettled }),
-      ...(attempt.restored !== undefined && { restored: attempt.restored }),
-    });
+    setSyncState(
+      {
+        status: attempt.status,
+        lastSyncedMs: attempt.synced ? Date.now() : syncState.lastSyncedMs,
+        ...(attempt.restored !== undefined && { restored: attempt.restored }),
+      },
+      attempt,
+    );
   }
 
   /** Runs a sync; a request that arrives while one runs makes it run once more. */
@@ -721,14 +716,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
             return settleAborted(settings, x, me, adopt);
           }),
         );
-        const keySettled = settled.outcome === "adopted" ? "adopted" : settled.dropped ? "dropped" : undefined;
-        setSyncState({
-          status: "idle",
-          lastSyncedMs: syncState.lastSyncedMs,
-          ...(keySettled !== undefined && { keySettled }),
-          ...(settled.outcome === "adopted" && settled.applied > 0 && { applied: settled.applied }),
-          ...(settled.outcome === "adopted" && settled.leftOut > 0 && { leftOut: settled.leftOut }),
-        });
+        const did: Notice =
+          settled.outcome === "adopted" ? { keySettled: "adopted", applied: settled.applied, leftOut: settled.leftOut } : settled.dropped ? { keySettled: "dropped" } : {};
+        setSyncState({ status: "idle", lastSyncedMs: syncState.lastSyncedMs }, did);
         syncNow();
         const result: AbortOutcome = settled.outcome === "adopted" ? { outcome: "adopted", applied: settled.applied, leftOut: settled.leftOut } : { outcome: "cancelled" };
         return result;
@@ -755,7 +745,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
             return replayed;
           }),
         );
-        setSyncState({ status: "idle", lastSyncedMs: Date.now(), ...(applied > 0 && { applied }), ...(leftOut > 0 && { leftOut }) });
+        setSyncState({ status: "idle", lastSyncedMs: Date.now() }, { applied, leftOut });
         return { applied, leftOut };
       }
       case "reread":

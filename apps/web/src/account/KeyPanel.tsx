@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, FormControlLabel, TextField, Typography } from "@mui/material";
-import { type RotateOutcome, type SessionInfo, type SyncState, hasTaskwarrior } from "../engine/rpc";
+import { type Notice, type RotateOutcome, type SessionInfo, type SyncState, hasTaskwarrior } from "../engine/rpc";
 import { changesReport } from "../engine/signin";
-import { useEngine, useSyncState } from "../state/EngineProvider";
+import { useEngine, useNotices, useSyncState } from "../state/EngineProvider";
 import { CopyButton } from "./CopyButton";
 import { PasswordPrompt } from "./PasswordPrompt";
 import { SAVE_WORDS, WordsGrid } from "./SignInFlow";
@@ -61,8 +61,8 @@ type Shown = { kind: "key"; words: string; raw: string } | { kind: "replaced"; w
  * account and `me` are known; `confirmed`: the address is confirmed (the server refuses the password check until it
  * is).
  *
- * After an unknown outcome the warning stays until the worker says this device's pending key settled (the sync state's
- * one-shot `keySettled`: adopted by a sync or by Cancel, or dropped); then `onReplaced` runs, and an adopted key
+ * After an unknown outcome the warning stays until the worker says this device's pending key settled (a notice's
+ * `keySettled`: adopted by a sync or by Cancel, or dropped); then `onReplaced` runs, and an adopted key
  * says so (also when it settles while the panel is open without having seen the unknown outcome).
  */
 export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; confirmed: boolean; onReplaced(): void }) {
@@ -71,23 +71,23 @@ export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; con
   const [asking, setAsking] = useState<"show" | "replace" | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const [saved, setSaved] = useState(false);
-  // A replacement's outcome is unknown: whether a Taskwarrior token was listed before it.
-  const [unknown, setUnknown] = useState<{ taskwarrior: boolean } | null>(null);
+  // A replacement's outcome is unknown.
+  const [unknown, setUnknown] = useState(false);
+  // Whether a Taskwarrior token was listed before it. A ref: the notice that settles it can come before the next draw.
+  const taskwarriorBefore = useRef(false);
   const [finished, setFinished] = useState<{ applied: number; leftOut: number; taskwarrior: boolean } | null>(null);
-  // Bumped when the pending key settled: the account is read again.
-  const [settles, setSettles] = useState(0);
-  const [seen, setSeen] = useState(syncState);
-  if (syncState !== seen) {
-    setSeen(syncState);
-    if (syncState.keySettled !== undefined) {
-      if (syncState.keySettled === "adopted") setFinished({ applied: syncState.applied ?? 0, leftOut: syncState.leftOut ?? 0, taskwarrior: unknown?.taskwarrior ?? false });
-      setUnknown(null);
-      setSettles((n) => n + 1);
-    }
-  }
-  useEffect(() => {
-    if (settles > 0) onReplaced();
-  }, [settles, onReplaced]);
+  useNotices(
+    useCallback(
+      (n: Notice) => {
+        if (n.keySettled === undefined) return;
+        if (n.keySettled === "adopted") setFinished({ applied: n.applied ?? 0, leftOut: n.leftOut ?? 0, taskwarrior: taskwarriorBefore.current });
+        taskwarriorBefore.current = false;
+        setUnknown(false);
+        onReplaced();
+      },
+      [onReplaced],
+    ),
+  );
 
   const show = async (password: string) => {
     if (!engine) return;
@@ -98,14 +98,16 @@ export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; con
 
   const replace = async (password: string) => {
     if (!engine) return;
-    setUnknown(null);
+    setUnknown(false);
+    taskwarriorBefore.current = false;
     setFinished(null);
     // Best effort: a list that can't be read only leaves the Taskwarrior line out.
     const taskwarrior = await engine.call<SessionInfo[]>({ op: "sessions" }).then(hasTaskwarrior, () => false);
     const r = await engine.call<RotateOutcome>({ op: "rotateKey", password });
     setAsking(null);
     if (r.outcome === "unknown") {
-      setUnknown({ taskwarrior });
+      taskwarriorBefore.current = taskwarrior;
+      setUnknown(true);
       return;
     }
     setSaved(false);
@@ -130,7 +132,7 @@ export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; con
           </Button>
         </Box>
       )}
-      {unknown !== null && shown === null && <Alert severity="warning">{UNKNOWN}</Alert>}
+      {unknown && shown === null && <Alert severity="warning">{UNKNOWN}</Alert>}
       {finished !== null && shown === null && (
         <Alert severity="info" onClose={() => setFinished(null)}>
           {FINISHED}
