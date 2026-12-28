@@ -23,6 +23,14 @@ pub(crate) struct StripeError {
 }
 
 impl StripeError {
+    /// An answer without what was asked for.
+    pub(crate) fn unreadable() -> StripeError {
+        StripeError {
+            status: None,
+            code: "unreadable answer".into(),
+        }
+    }
+
     /// Whether another call is likely to fail too: no answer, a wrong key,
     /// too many calls, or a fault on Stripe's side.
     pub(crate) fn is_general(&self) -> bool {

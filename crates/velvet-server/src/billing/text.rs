@@ -175,6 +175,14 @@ pub(crate) fn notice_mail(
     (subject, format!("{text}\n\nQuestions: {support}\n"))
 }
 
+/// `2027-01-11`, in UTC: the day the emails name, for the apps.
+pub(crate) fn iso_day(ms: i64) -> String {
+    DateTime::<Utc>::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
 /// `January 11, 2027`, in UTC.
 fn date(ms: i64) -> String {
     DateTime::<Utc>::from_timestamp_millis(ms)
@@ -195,6 +203,7 @@ mod tests {
             price_year: String::new(),
             trial_days: 14,
             free_coupon: None,
+            start_anyway: false,
             refund_days,
             support_email: "help@example.com".into(),
             refund_policy_url: Some("https://example.com/refunds".into()),

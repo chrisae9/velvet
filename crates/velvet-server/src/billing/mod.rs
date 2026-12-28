@@ -134,7 +134,7 @@ fn paid_until(sub: &Value, old: &Billing) -> Option<i64> {
 }
 
 /// Whether `list` shows that `billing`'s subscription has ended and that no
-/// other one is running. An empty or cut-off list shows nothing.
+/// other one is running or starting. An empty or cut-off list shows nothing.
 fn has_ended(list: &Value, billing: &Billing) -> bool {
     let subs = list["data"].as_array().map_or(&[][..], Vec::as_slice);
     let status = |s: &Value| s["status"].as_str().unwrap_or_default().to_string();
@@ -144,7 +144,9 @@ fn has_ended(list: &Value, billing: &Billing) -> bool {
             .iter()
             .find(known)
             .is_some_and(|s| status(s) == "canceled")
-        && !subs.iter().any(|s| is_running(&status(s)))
+        && !subs
+            .iter()
+            .any(|s| is_running(&status(s)) || status(s) == "incomplete")
 }
 
 /// What `billing` becomes with Stripe's list of the customer's subscriptions.
@@ -402,13 +404,16 @@ async fn cancel_all(service: &Service, customer: &str) -> Result<(), StripeError
 }
 
 /// `billing` in the account API's `me`; `None` with billing off.
-pub(crate) fn shown(state: &AppState, b: &Billing) -> Option<Value> {
-    let cfg = &state.billing.as_ref()?.cfg;
+pub(crate) async fn shown(state: &AppState, account: &Account) -> Result<Option<Value>, DbError> {
+    let Some(service) = &state.billing else {
+        return Ok(None);
+    };
+    let (cfg, b) = (&service.cfg, &account.billing);
     let stage = lapse::stage(cfg, b, state.now_ms());
-    let times = lapse::times(cfg, b);
+    let (sync_off, delete) = lapse::days(state, cfg, account).await?.unzip();
     let warning =
         text::deletion(cfg, b, state.now_ms()).map(|what| text::delete_warning(cfg, what));
-    Some(json!({
+    Ok(Some(json!({
         "status": b.status.as_deref().unwrap_or("none"),
         "interval": b.interval,
         "free": b.free,
@@ -417,11 +422,11 @@ pub(crate) fn shown(state: &AppState, b: &Billing) -> Option<Value> {
         "trial_used": b.trial_used,
         "sync": stage.as_str(),
         "sync_message": text::sync_message(stage),
-        "sync_off_at": times.map(|t| t.sync_off),
-        "delete_at": times.map(|t| t.delete),
+        "sync_off_on": sync_off,
+        "delete_on": delete,
         "delete_warning": warning,
         "refund_policy": cfg.refund_policy_url,
-    }))
+    })))
 }
 
 /// The longest consent text kept, in bytes.
@@ -432,6 +437,8 @@ struct CheckoutBody {
     interval: Interval,
     /// What the person agreed to, as they read it.
     consent: String,
+    /// From a free link.
+    code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -475,9 +482,159 @@ fn page(answer: &Value) -> ApiResult {
     }
 }
 
-/// `POST billing/checkout {interval, consent}` -> `{url}`, from a device: Stripe's page
+/// The promotion code `code`, if it can still be used and gives a free account.
+async fn free_code(service: &Service, code: &str) -> Result<String, ApiError> {
+    let query = [("code", code), ("active", "true"), ("limit", "1")];
+    let found = service.client.get("promotion_codes", &query).await;
+    let found = &found.map_err(Failed::from)?["data"][0];
+    let coupon = &found["promotion"]["coupon"];
+    let coupon = coupon.as_str().or(coupon["id"].as_str());
+    match (found["id"].as_str(), coupon) {
+        (Some(id), Some(c)) if service.cfg.free_coupon.as_deref() == Some(c) => Ok(id.to_string()),
+        _ => Err(ApiError::new(StatusCode::NOT_FOUND, "code_invalid")),
+    }
+}
+
+/// The account's Stripe customer, made if it has none. Under the account's lock.
+async fn customer_of(
+    state: &AppState,
+    service: &Service,
+    account: &Account,
+) -> Result<String, Failed> {
+    if let Some(customer) = &account.billing.customer {
+        return Ok(customer.clone());
+    }
+    let uid = account.uid.to_string();
+    let form = [
+        ("email", account.email.as_str()),
+        ("metadata[velvet_account]", &uid),
+    ];
+    let made = service.client.post("customers", &form).await?;
+    let Some(customer) = made["id"].as_str() else {
+        return Err(StripeError::unreadable().into());
+    };
+    let customer = customer.to_string();
+    state
+        .db
+        .set_stripe_customer(account.id, customer.clone())
+        .await?;
+    Ok(customer)
+}
+
+/// What [`comp`] did.
+pub(crate) enum Comped {
+    Now,
+    Already,
+    /// It pays for a subscription, or has a trial.
+    Pays,
+}
+
+/// Gives `account` a free subscription, without the person doing anything.
+pub(crate) async fn comp(
+    state: &AppState,
+    service: &Service,
+    account: &Account,
+) -> Result<Comped, String> {
+    let failed = |e: Failed| e.to_string();
+    let set = "Set STRIPE_FREE_COUPON to a coupon of 100% off, forever.";
+    let coupon = service.cfg.free_coupon.as_deref().ok_or(set)?;
+    let found = service.client.get(&format!("coupons/{coupon}"), &[]).await;
+    let found = found.map_err(|e| e.to_string())?;
+    if found["percent_off"].as_f64() != Some(100.0) || found["duration"] != "forever" {
+        return Err(set.into());
+    }
+    let locked = lock(state, service, account).await;
+    let (_guard, account) = locked
+        .map_err(|e| e.to_string())?
+        .ok_or("The account is gone.")?;
+    let customer = customer_of(state, service, &account)
+        .await
+        .map_err(failed)?;
+    close_pages(service, &customer)
+        .await
+        .map_err(|e| e.to_string())?;
+    let with_customer = |a: Account| Account {
+        billing: Billing {
+            customer: Some(customer.clone()),
+            ..a.billing
+        },
+        ..a
+    };
+    let account = ask(state, service, with_customer(account))
+        .await
+        .map_err(failed)?;
+    if account.billing.status.as_deref().is_some_and(is_running) {
+        return Ok(match account.billing.free {
+            true => Comped::Already,
+            false => Comped::Pays,
+        });
+    }
+    let form = [
+        ("customer", customer.as_str()),
+        ("items[0][price]", &service.cfg.price_month),
+        ("discounts[0][coupon]", coupon),
+    ];
+    let made = service.client.post("subscriptions", &form).await;
+    made.map_err(|e| e.to_string())?;
+    let account = ask(state, service, account).await.map_err(failed)?;
+    match account.billing.free && account.billing.status.as_deref() == Some("active") {
+        true => Ok(Comped::Now),
+        false => Err("Stripe doesn't show the free subscription yet. Run billing-refresh.".into()),
+    }
+}
+
+/// The account a customer made in Stripe's dashboard is for: its metadata
+/// `velvet_account` has the account's id (`admin list`). Links the two.
+async fn link_customer(
+    state: &AppState,
+    service: &Service,
+    customer: &str,
+) -> Result<Option<Account>, Failed> {
+    let found = match service
+        .client
+        .get(&format!("customers/{customer}"), &[])
+        .await
+    {
+        Ok(found) => found,
+        Err(e) if !e.is_general() => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let uid = found["metadata"]["velvet_account"].as_str();
+    let Some(uid) = uid.and_then(|u| uuid::Uuid::parse_str(u.trim()).ok()) else {
+        return Ok(None);
+    };
+    let Some(account) = state.db.account_by_uid(uid).await? else {
+        return Ok(None);
+    };
+    let Some((_guard, account)) = lock(state, service, &account).await? else {
+        return Ok(None);
+    };
+    match account.billing.customer.as_deref() {
+        Some(known) if known == customer => Ok(Some(account)),
+        Some(_) => {
+            warn!(
+                account = account.id,
+                "billing: a second Stripe customer names this account; it is ignored"
+            );
+            Ok(None)
+        }
+        None => {
+            let id = account.id;
+            state
+                .db
+                .set_stripe_customer(id, customer.to_string())
+                .await?;
+            info!(account = id, "billing: linked to a customer made in Stripe");
+            Ok(state.db.account_by_id(id).await?)
+        }
+    }
+}
+
+/// `POST billing/checkout {interval, consent, code?}` -> `{url}`, from a device: Stripe's page
 /// for a new subscription, with a free trial if the account never had one.
 /// `409 already_subscribed` while one is running. Records the consent.
+/// With `code`, from a free link, it is free for good and asks for no card; `404
+/// code_invalid` if the code can't be used.
 pub(crate) async fn checkout(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -485,41 +642,29 @@ pub(crate) async fn checkout(
 ) -> ApiResult {
     let service = service(&state)?;
     let account = begin(&state, &headers).await?;
-    let CheckoutBody { interval, consent } = read_json(body).await?;
+    let CheckoutBody {
+        interval,
+        consent,
+        code,
+    } = read_json(body).await?;
     if consent.trim().is_empty() || consent.len() > MAX_CONSENT {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
     }
-    let (_guard, mut account) = lock_or_refuse(&state, service, &account).await?;
-    let customer = match account.billing.customer.clone() {
-        Some(customer) => {
-            close_pages(service, &customer)
-                .await
-                .map_err(Failed::from)?;
-            account = ask(&state, service, account).await?;
-            customer
-        }
-        None => {
-            let uid = account.uid.to_string();
-            let form = [
-                ("email", account.email.as_str()),
-                ("metadata[velvet_account]", &uid),
-            ];
-            let made = service.client.post("customers", &form).await;
-            let made = made.map_err(Failed::from)?;
-            let customer = made["id"].as_str().unwrap_or_default().to_string();
-            if customer.is_empty() {
-                return Err(ApiError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "billing_unavailable",
-                ));
-            }
-            state
-                .db
-                .set_stripe_customer(account.id, customer.clone())
-                .await?;
-            customer
-        }
+    let promotion = match &code {
+        Some(code) => Some(free_code(service, code).await?),
+        None => None,
     };
+    let (_guard, mut account) = lock_or_refuse(&state, service, &account).await?;
+    // The body may have taken a while: still signed in?
+    device_caller(&state, &headers).await?;
+    let known = account.billing.customer.is_some();
+    let customer = customer_of(&state, service, &account).await?;
+    if known {
+        close_pages(service, &customer)
+            .await
+            .map_err(Failed::from)?;
+        account = ask(&state, service, account).await?;
+    }
     if account.billing.status.as_deref().is_some_and(is_running) {
         return Err(ApiError::new(StatusCode::CONFLICT, "already_subscribed"));
     }
@@ -540,14 +685,23 @@ pub(crate) async fn checkout(
     let days = service.cfg.trial_days.to_string();
     let mut form = vec![
         ("mode", "subscription"),
-        ("managed_payments[enabled]", "true"),
         ("customer", &customer),
         ("line_items[0][price]", price),
         ("line_items[0][quantity]", "1"),
         ("success_url", &done),
         ("cancel_url", &cancelled),
     ];
-    if service.cfg.trial_days > 0 && !account.billing.trial_used {
+    if let Some(promotion) = &promotion {
+        // No money moves, so it needs no card and no Managed Payments.
+        form.extend([
+            ("managed_payments[enabled]", "false"),
+            ("payment_method_collection", "if_required"),
+            ("discounts[0][promotion_code]", promotion),
+        ]);
+    } else {
+        form.push(("managed_payments[enabled]", "true"));
+    }
+    if promotion.is_none() && service.cfg.trial_days > 0 && !account.billing.trial_used {
         // The card is taken at the start. If it is removed, the subscription
         // ends with the trial.
         form.extend([
@@ -581,10 +735,12 @@ pub(crate) async fn portal(State(state): State<Arc<AppState>>, headers: HeaderMa
 /// The Stripe customer an event is about.
 fn customer_in(event: &Value) -> Option<&str> {
     let object = &event["data"]["object"];
-    if object["object"] == "customer" {
-        return object["id"].as_str();
-    }
-    object["customer"].as_str()
+    let id = match object["object"] == "customer" {
+        true => object["id"].as_str(),
+        false => object["customer"].as_str(),
+    };
+    // It becomes part of an address.
+    id.filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
 }
 
 /// `POST <prefix>/billing/webhook`: Stripe says something changed. `400`
@@ -616,7 +772,16 @@ pub(crate) async fn webhook(
     let Some(customer) = customer_in(&event) else {
         return Ok(StatusCode::OK.into_response());
     };
-    if let Some(account) = state.db.account_by_customer(customer).await? {
+    let account = match state.db.account_by_customer(customer).await? {
+        Some(account) => Some(account),
+        None => link_customer(&state, service, customer)
+            .await
+            .map_err(|e| {
+                warn!(error = %e, "billing: asking about a customer failed");
+                ApiError::internal()
+            })?,
+    };
+    if let Some(account) = account {
         refresh(&state, service, &account).await.map_err(|e| {
             warn!(account = account.id, error = %e, "billing: a webhook's check failed");
             ApiError::internal()
@@ -702,11 +867,13 @@ mod tests {
         assert!(has_ended(&json!({ "data": [ended] }), &b));
         let other = sub("t", "canceled", json!({}));
         let running = sub("t", "past_due", json!({}));
+        let starting = sub("t", "incomplete", json!({}));
         for list in [
             json!({}),
             json!({ "data": [] }),
             json!({ "data": [other] }),
             json!({ "data": [ended, running] }),
+            json!({ "data": [ended, starting] }),
             json!({ "data": [ended], "has_more": true }),
             json!({ "data": [sub("s", "unpaid", json!({}))] }),
         ] {

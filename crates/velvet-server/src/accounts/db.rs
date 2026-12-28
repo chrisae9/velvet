@@ -618,6 +618,40 @@ impl Db {
         })
     }
 
+    /// Notes whether billing is on. When it is being switched on, returns how
+    /// many accounts would stop syncing for want of a subscription; unless
+    /// `anyway`, billing then stays noted as off.
+    pub(crate) fn note_billing(&self, on: bool, anyway: bool) -> Result<u64> {
+        let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !on {
+            tx.execute("DELETE FROM server_keys WHERE name = 'billing'", [])?;
+            tx.commit()?;
+            return Ok(0);
+        }
+        let was_on: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM server_keys WHERE name = 'billing')",
+            [],
+            |r| r.get(0),
+        )?;
+        if was_on {
+            return Ok(0);
+        }
+        let without: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM accounts WHERE paid_until_ms IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        if without == 0 || anyway {
+            tx.execute(
+                "INSERT INTO server_keys (name, value) VALUES ('billing', x'01')",
+                [],
+            )?;
+        }
+        tx.commit()?;
+        Ok(without.unsigned_abs())
+    }
+
     /// The server's VAPID signing key (PKCS#8), made and stored on first use.
     /// Blocking: called once while the server is built.
     pub(crate) fn vapid_key(&self) -> Result<Vec<u8>> {
@@ -1518,6 +1552,10 @@ impl Db {
     }
 
     // Billing.
+
+    pub async fn account_by_uid(&self, uid: Uuid) -> Result<Option<Account>> {
+        self.account_where("a.uid = ?1", uid.to_string()).await
+    }
 
     pub async fn account_by_customer(&self, customer: &str) -> Result<Option<Account>> {
         self.account_where("a.stripe_customer = ?1", customer.to_string())

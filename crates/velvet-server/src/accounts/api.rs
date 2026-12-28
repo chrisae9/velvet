@@ -156,6 +156,7 @@ fn message(code: &str) -> &'static str {
         "body_too_large" => "The request body is too large.",
         "bad_request" => "The request body isn't valid JSON for this call.",
         "already_subscribed" => "This account already has a subscription.",
+        "code_invalid" => "This link can't be used any more.",
         "no_subscription" => "This account has no subscription.",
         "billing_unavailable" => "Billing can't be reached. Try again later.",
         "busy" => "The server is busy. Try again in a few seconds.",
@@ -661,7 +662,7 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
         "client_id": a.client_id,
         "key_format": a.key_format,
     });
-    if let Some(shown) = billing::shown(&state, &a.billing) {
+    if let Some(shown) = billing::shown(&state, a).await? {
         me["billing"] = shown;
     }
     json(StatusCode::OK, me)

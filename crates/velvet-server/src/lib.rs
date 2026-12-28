@@ -272,6 +272,26 @@ impl VelvetServer {
         VelvetServer::build(cfg, mailer, Arc::new(SystemClock))
     }
 
+    /// To call before serving: an error if billing is being switched on while
+    /// accounts have no subscription, since those would stop syncing.
+    pub fn check_billing_start(&self) -> Result<(), String> {
+        let stripe = self.state.cfg.stripe.as_ref();
+        let anyway = stripe.is_some_and(|s| s.start_anyway);
+        let without = self
+            .state
+            .db
+            .note_billing(stripe.is_some(), anyway)
+            .map_err(|e| format!("reading the database failed: {e}"))?;
+        if without == 0 || anyway {
+            return Ok(());
+        }
+        Err(format!(
+            "billing is on, and accounts without a subscription would stop syncing: {without}. \
+             Give them free ones with `velvet-server admin comp <email>`, or set \
+             BILLING_START_ANYWAY=true"
+        ))
+    }
+
     /// Like [`VelvetServer::new`], with `mailer` sending the mail in place of
     /// SMTP, and the time from `clock` (tests). Mail is still only sent when
     /// the SMTP settings are present.

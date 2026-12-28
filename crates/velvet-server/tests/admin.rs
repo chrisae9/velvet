@@ -134,7 +134,10 @@ async fn create_user_refuses_removed_flags() {
     }
     // Neither made an account.
     let out = admin(dir.path(), |_| {}, &["list"]).await.unwrap();
-    assert_eq!(out, "EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC\n");
+    assert_eq!(
+        out,
+        "EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC  ACCOUNT ID\n"
+    );
 }
 
 #[tokio::test]
@@ -230,7 +233,10 @@ async fn reset_link_disable_and_enable() {
 async fn list_shows_each_account() {
     let dir = TempDir::new().unwrap();
     let out = admin(dir.path(), |_| {}, &["list"]).await.unwrap();
-    assert_eq!(out, "EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC\n");
+    assert_eq!(
+        out,
+        "EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC  ACCOUNT ID\n"
+    );
 
     for email in ["ana@example.com", "bo@example.com"] {
         admin(dir.path(), |_| {}, &["create-user", email])
@@ -266,10 +272,17 @@ async fn list_shows_each_account() {
         .collect();
     assert_eq!(
         rows[0],
-        ["EMAIL", "VERIFIED", "CLIENT ID", "SESSIONS", "LAST SYNC"]
+        [
+            "EMAIL",
+            "VERIFIED",
+            "CLIENT ID",
+            "SESSIONS",
+            "LAST SYNC",
+            "ACCOUNT ID"
+        ]
     );
     assert_eq!(
-        rows[1],
+        rows[1][..5],
         [
             "ana@example.com",
             "yes",
@@ -280,7 +293,9 @@ async fn list_shows_each_account() {
     );
     assert_eq!(rows[2][0], "bo@example.com");
     assert_eq!(rows[2][1], "no");
-    assert_eq!(rows[2][3..], ["0", "-"]);
+    assert_eq!(rows[2][3..5], ["0", "-"]);
+    let uid = |row: &Vec<&str>| Uuid::parse_str(row[5]).unwrap();
+    assert_ne!(uid(&rows[1]), uid(&rows[2]));
     assert_eq!(rows.len(), 3);
 }
 
