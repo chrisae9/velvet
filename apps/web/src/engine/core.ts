@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import init, { VelvetWasm } from "../../pkg/velvet_wasm.js";
 import type { Grant } from "../core/generated/Grant";
+import type { SyncFailure } from "../core/generated/SyncFailure";
 import { webDeviceName } from "../lib/deviceName";
 import { ownSyncUrl } from "../lib/server";
 import {
@@ -206,7 +207,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       settings,
       syncSession: async (cfg) => putBackOf(await velvet.syncSession(J(cfg))),
       joinSession,
-      knowsAccount,
+      whySyncFailed: async (x, e) => JSON.parse(await velvet.whySyncFailed(x.server, x.token, x.account.clientId, e.kind, e.code)) as SyncFailure,
       rejoin,
       me,
       isMoved,

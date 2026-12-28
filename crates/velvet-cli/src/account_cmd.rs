@@ -21,6 +21,7 @@ use velvet_core::engine::{Engine, is_choose_join};
 use velvet_core::join::JoinMode;
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key};
 use velvet_core::pairing::{PairCode, SCHEME};
+use velvet_core::problem::{SyncProblem, why_sync_failed};
 use velvet_core::repair::{Need, Repair};
 use velvet_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
 use velvet_core::sync::{
@@ -907,12 +908,12 @@ async fn sync_error(engine: &Engine, dir: &Path, s: &SessionSync, e: VelvetError
             }
             anyhow!(SIGNED_OUT)
         }
-        VelvetError::RotationInProgress => anyhow!(
-            "{e} If you started it on this device, run `velvet key rotate` again or `velvet key rotate --abort`."
-        ),
         VelvetError::SyncRejected(_) => {
             rejected_why(engine, &s.server, &s.session, s.client_id, e).await
         }
+        VelvetError::RotationInProgress => anyhow!(
+            "{e} If you started it on this device, run `velvet key rotate` again or `velvet key rotate --abort`."
+        ),
         e if velvet_core::join::is_other_tasks(&e) => anyhow!(
             "This account holds other tasks than the ones this device synced, so `--rejoin` would mix the two. Run `velvet login --server {}` with {OTHER_CHOICES}.",
             s.server
@@ -939,41 +940,33 @@ async fn rejected_why(
     let Ok(api) = api(server) else {
         return e.into();
     };
-    let me = match api.me(session).await {
-        Ok(me) => me,
-        Err(VelvetError::EmailUnconfirmed) => return VelvetError::EmailUnconfirmed.into(),
-        Err(VelvetError::Account { code, .. }) if code == "account_disabled" => {
-            return anyhow!("This account is disabled. Ask the server's operator.");
-        }
-        // e.g. a token without account:read: nothing more to learn.
-        Err(_) => return e.into(),
-    };
-    if me.client_id != client_id {
-        let known = engine.knows_account(me.client_id, Some(client_id)).await;
-        if known.unwrap_or(false) {
-            return anyhow!(
-                "Your server was restored to before you changed your key. Run `velvet login` to put your tasks back."
-            );
-        }
-        return anyhow!(
+    let why = why_sync_failed(engine, &api, session, client_id, (&e).into()).await;
+    match why.problem {
+        SyncProblem::SignedOut if why.restored => anyhow!(
+            "Your server was restored to before you changed your key. Run `velvet login` to put your tasks back."
+        ),
+        SyncProblem::SignedOut if why.account_now.is_some() => anyhow!(
             "This account's encryption key was replaced. Run `velvet login` with the new key."
-        );
+        ),
+        SyncProblem::SignedOut => anyhow!(SIGNED_OUT),
+        SyncProblem::EmailUnconfirmed => VelvetError::EmailUnconfirmed.into(),
+        SyncProblem::Disabled => {
+            anyhow!("This account is disabled. Ask the server's operator.")
+        }
+        _ => {
+            // (A token without account:read can't ask: then the refusal is all there is.)
+            let lacks_sync = api.sessions(session).await.is_ok_and(|all| {
+                all.iter()
+                    .any(|s| s.current && !s.scopes.iter().any(|sc| sc == "sync"))
+            });
+            if lacks_sync {
+                return anyhow!(
+                    "This token lacks the sync scope: create a token with the sync scope to sync."
+                );
+            }
+            e.into()
+        }
     }
-    // Unverified matters only where the server requires confirmation (on a
-    // server without email every account is unverified).
-    if !me.email_verified && api.info().await.is_ok_and(|i| i.email_confirmation) {
-        return VelvetError::EmailUnconfirmed.into();
-    }
-    let lacks_sync = api.sessions(session).await.is_ok_and(|all| {
-        all.iter()
-            .any(|s| s.current && !s.scopes.iter().any(|sc| sc == "sync"))
-    });
-    if lacks_sync {
-        return anyhow!(
-            "This token lacks the sync scope: create a token with the sync scope to sync."
-        );
-    }
-    e.into()
 }
 
 /// Whether this device synced this server before (a `last_client_id`, and

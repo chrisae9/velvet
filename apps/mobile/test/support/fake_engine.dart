@@ -674,6 +674,61 @@ class FakeEngineApi implements EngineApi {
     String current,
   ) => _nextAsync(_cfgCall('putBack', cfg), () => 'put-back');
 
+  /// As the core answers, from this fake's [me] and [known] (for an account
+  /// whose address is confirmed), or what [fail] queued. Not in [calls]: it is
+  /// the core's work.
+  @override
+  Future<SyncFailureDto> whySyncFailed(
+    String server,
+    String token,
+    String clientId,
+    String kind,
+    String? code,
+  ) async {
+    final queued = _queues['whySyncFailed'];
+    if (queued != null && queued.isNotEmpty) {
+      return await (queued.removeAt(0)(const FakeCall('whySyncFailed'))
+          as FutureOr<SyncFailureDto>);
+    }
+    SyncFailureDto because(
+      SyncProblemDto p, {
+      bool restored = false,
+      String? now,
+    }) => SyncFailureDto(problem: p, restored: restored, accountNow: now);
+    SyncProblemDto of(String kind, String? code) => switch (kind) {
+      'sync_unreachable' => SyncProblemDto.offline,
+      'signed_out' => SyncProblemDto.signedOut,
+      'history_mismatch' => SyncProblemDto.historyMismatch,
+      'email_unconfirmed' => SyncProblemDto.emailUnconfirmed,
+      'rotation_in_progress' => SyncProblemDto.rotationInProgress,
+      'update_required' => SyncProblemDto.updateRequired,
+      _ when code == 'choose_join' => SyncProblemDto.historyMismatch,
+      'account' when code == 'account_disabled' => SyncProblemDto.disabled,
+      _ => SyncProblemDto.error,
+    };
+    if (kind != 'sync_rejected') return because(of(kind, code));
+    final MeDto now;
+    try {
+      now = await me(server, token);
+    } on VelvetException catch (e) {
+      final p = of(e.kind, e.code);
+      return because(switch (p) {
+        SyncProblemDto.emailUnconfirmed ||
+        SyncProblemDto.disabled ||
+        SyncProblemDto.signedOut => p,
+        _ => SyncProblemDto.rejected,
+      });
+    } on Object {
+      return because(SyncProblemDto.rejected);
+    }
+    if (now.clientId == clientId) return because(SyncProblemDto.rejected);
+    return because(
+      SyncProblemDto.signedOut,
+      restored: await knowsAccount(now.clientId, clientId),
+      now: now.clientId,
+    );
+  }
+
   @override
   Future<bool> knowsAccount(String clientId, String? lastClientId) async =>
       known.contains(clientId);

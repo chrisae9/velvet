@@ -15,6 +15,7 @@ pub mod keys;
 pub mod model;
 pub mod order;
 pub mod pairing;
+pub mod problem;
 pub mod record;
 pub mod reminders;
 #[cfg(feature = "native")]

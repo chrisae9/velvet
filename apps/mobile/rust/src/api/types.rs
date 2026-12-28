@@ -30,16 +30,63 @@ impl std::error::Error for BridgeError {}
 
 impl From<VelvetError> for BridgeError {
     fn from(e: VelvetError) -> Self {
-        let code = match &e {
-            VelvetError::Account { code, .. } => Some(code.clone()),
-            e if core::join::is_other_tasks(e) => Some("other_tasks".to_string()),
-            e if core::engine::is_choose_join(e) => Some("choose_join".to_string()),
-            _ => None,
-        };
         BridgeError {
             kind: e.kind().to_string(),
             message: e.to_string(),
-            code,
+            code: e.code().map(str::to_string),
+        }
+    }
+}
+
+/// The core's `SyncProblem`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncProblemDto {
+    Offline,
+    SignedOut,
+    Rejected,
+    HistoryMismatch,
+    EmailUnconfirmed,
+    RotationInProgress,
+    RotationUnfinished,
+    Disabled,
+    UpdateRequired,
+    Error,
+}
+
+impl From<core::problem::SyncProblem> for SyncProblemDto {
+    fn from(p: core::problem::SyncProblem) -> Self {
+        use core::problem::SyncProblem as P;
+        match p {
+            P::Offline => SyncProblemDto::Offline,
+            P::SignedOut => SyncProblemDto::SignedOut,
+            P::Rejected => SyncProblemDto::Rejected,
+            P::HistoryMismatch => SyncProblemDto::HistoryMismatch,
+            P::EmailUnconfirmed => SyncProblemDto::EmailUnconfirmed,
+            P::RotationInProgress => SyncProblemDto::RotationInProgress,
+            P::RotationUnfinished => SyncProblemDto::RotationUnfinished,
+            P::Disabled => SyncProblemDto::Disabled,
+            P::UpdateRequired => SyncProblemDto::UpdateRequired,
+            P::Error => SyncProblemDto::Error,
+        }
+    }
+}
+
+/// The core's `SyncFailure`. `restored`: with `SignedOut`, the server was
+/// restored to before this device's key. `account_now`: the account's client
+/// id, when the server said it isn't this device's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncFailureDto {
+    pub problem: SyncProblemDto,
+    pub restored: bool,
+    pub account_now: Option<String>,
+}
+
+impl From<core::problem::SyncFailure> for SyncFailureDto {
+    fn from(f: core::problem::SyncFailure) -> Self {
+        SyncFailureDto {
+            problem: f.problem.into(),
+            restored: f.restored,
+            account_now: f.account_now.map(|id| id.to_string()),
         }
     }
 }

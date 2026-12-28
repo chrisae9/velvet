@@ -1,11 +1,12 @@
-// The scheduler's sync attempt through the account's session: the CLI's `sync`, `sync_error` and `rejected_why`
-// (crates/velvet-cli/src/account_cmd.rs), plus the pending-key settle and the moved check. Pure: the core and the
-// settings come in as deps, so Vitest runs it.
+// The scheduler's sync attempt through the account's session, with the pending-key settle and the moved check. What a
+// failure means is the core's answer (`whySyncFailed`), the same in every app. Pure: the core and the settings come in
+// as deps, so Vitest runs it.
 
 import type { ErrorBody } from "../core/generated/ErrorBody";
 import type { JoinMode } from "../core/generated/JoinMode";
 import type { Me } from "../core/generated/Me";
-import { type DeviceMode, type SyncState, syncStatusFor, toErrorBody } from "./rpc";
+import type { SyncFailure } from "../core/generated/SyncFailure";
+import { type DeviceMode, type SyncState, toErrorBody } from "./rpc";
 import type { AccountRecord, PendingKey, Settings } from "./settings";
 
 /** The core's session config: `{server, token, client_id, key, key_format}`. */
@@ -40,8 +41,8 @@ export type Attempt = {
 
 export type SessionDeps = {
   settings: Settings;
-  /** This device had the account under this client id before (also under a key replaced since). `last`: of the account it last synced with. */
-  knowsAccount(clientId: string, last: string | null): Promise<boolean>;
+  /** Why a sync, a join or a rejoin of this session failed with that error, as the core says. */
+  whySyncFailed(x: Signed, e: ErrorBody): Promise<SyncFailure>;
   syncSession(cfg: SessionConfig): Promise<PutBack>;
   joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<PutBack>;
   rejoin(cfg: SessionConfig): Promise<Replayed>;
@@ -155,51 +156,23 @@ export async function settleAborted(
   return { outcome: "cancelled", dropped: true };
 }
 
-/** The status of a failed attempt (the CLI's `sync_error`). */
+/** The status of a failed attempt. */
 async function failed(deps: SessionDeps, x: Signed, e: unknown): Promise<Attempt> {
-  const s = deps.settings;
   const body = toErrorBody(e);
-  switch (body.kind) {
+  // (If even the core can't be asked, what failed is all there is to say.)
+  const { problem, restored } = await deps.whySyncFailed(x, body).catch((): SyncFailure => ({ problem: "error", restored: false, account_now: null }));
+  switch (problem) {
     case "signed_out":
-      await s.del("session"); // the key and the tasks stay
-      return { status: "signed_out" };
-    case "sync_rejected":
-      return rejectedWhy(deps, x);
-    case "sync_unreachable":
-      return { status: (await deps.isMoved(x.server)) ? "moved" : "offline" };
-    case "account":
-      if (body.code === "account_disabled") return { status: "disabled" };
-      break;
+      if (restored) await deps.settings.put("serverRestored", true);
+      await deps.settings.del("session"); // the key and the tasks stay
+      return { status: problem, ...(restored && { restored }) };
+    case "offline":
+      return { status: (await deps.isMoved(x.server)) ? "moved" : problem };
+    case "error":
+      return { status: problem, error: body };
+    default:
+      return { status: problem };
   }
-  // The core's join refusal: it needs a mode.
-  if (body.code === "choose_join") return { status: "history_mismatch" };
-  const status = syncStatusFor(body.kind);
-  return status === "error" ? { status, error: body } : { status };
-}
-
-/** Why the session route refused (the CLI's `rejected_why`): asks `me`. */
-async function rejectedWhy(deps: SessionDeps, x: Signed): Promise<Attempt> {
-  let me: Me;
-  try {
-    me = await deps.me(x.server, x.token);
-  } catch (e) {
-    const body = toErrorBody(e);
-    if (body.kind === "email_unconfirmed") return { status: "email_unconfirmed" };
-    if (body.kind === "account" && body.code === "account_disabled") return { status: "disabled" };
-    if (body.kind === "signed_out") {
-      await deps.settings.del("session");
-      return { status: "signed_out" };
-    }
-    return { status: "rejected" };
-  }
-  if (me.client_id !== x.account.clientId) {
-    // The key was replaced on another device: sign in again with the new one. Or the server was restored to before it was.
-    const restored = await deps.knowsAccount(me.client_id, x.account.clientId);
-    if (restored) await deps.settings.put("serverRestored", true);
-    await deps.settings.del("session");
-    return { status: "signed_out", ...(restored && { restored }) };
-  }
-  return { status: "rejected" };
 }
 
 /** The device mode: an account means synced; otherwise `mode = "local"` means local; otherwise nothing is chosen yet. */

@@ -374,6 +374,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StrengthDto dco_decode_strength_dto(dynamic raw);
 
   @protected
+  SyncFailureDto dco_decode_sync_failure_dto(dynamic raw);
+
+  @protected
+  SyncProblemDto dco_decode_sync_problem_dto(dynamic raw);
+
+  @protected
   SyncResultDto dco_decode_sync_result_dto(dynamic raw);
 
   @protected
@@ -824,6 +830,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StrengthDto sse_decode_strength_dto(SseDeserializer deserializer);
+
+  @protected
+  SyncFailureDto sse_decode_sync_failure_dto(SseDeserializer deserializer);
+
+  @protected
+  SyncProblemDto sse_decode_sync_problem_dto(SseDeserializer deserializer);
 
   @protected
   SyncResultDto sse_decode_sync_result_dto(SseDeserializer deserializer);
@@ -1407,6 +1419,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_strength_dto(StrengthDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_failure_dto(
+    SyncFailureDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sync_problem_dto(
+    SyncProblemDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_sync_result_dto(SyncResultDto self, SseSerializer serializer);

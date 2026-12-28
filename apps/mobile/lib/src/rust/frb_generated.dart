@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 484653366;
+  int get rustContentHash => 882936453;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -348,6 +348,14 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Stream<BigInt> crateApiEngineWatchChanges();
+
+  Future<SyncFailureDto> crateApiEngineWhySyncFailed({
+    required String server,
+    required String token,
+    required String clientId,
+    required String kind,
+    String? code,
+  });
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -2331,6 +2339,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiEngineWatchChangesConstMeta =>
       const TaskConstMeta(debugName: "watch_changes", argNames: ["sink"]);
 
+  @override
+  Future<SyncFailureDto> crateApiEngineWhySyncFailed({
+    required String server,
+    required String token,
+    required String clientId,
+    required String kind,
+    String? code,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(server, serializer);
+          sse_encode_String(token, serializer);
+          sse_encode_String(clientId, serializer);
+          sse_encode_String(kind, serializer);
+          sse_encode_opt_String(code, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 67,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_sync_failure_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiEngineWhySyncFailedConstMeta,
+        argValues: [server, token, clientId, kind, code],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineWhySyncFailedConstMeta =>
+      const TaskConstMeta(
+        debugName: "why_sync_failed",
+        argNames: ["server", "token", "clientId", "kind", "code"],
+      );
+
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -3506,6 +3555,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       warning: dco_decode_opt_String(arr[1]),
       suggestions: dco_decode_list_String(arr[2]),
     );
+  }
+
+  @protected
+  SyncFailureDto dco_decode_sync_failure_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return SyncFailureDto(
+      problem: dco_decode_sync_problem_dto(arr[0]),
+      restored: dco_decode_bool(arr[1]),
+      accountNow: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  SyncProblemDto dco_decode_sync_problem_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SyncProblemDto.values[raw as int];
   }
 
   @protected
@@ -5164,6 +5232,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncFailureDto sse_decode_sync_failure_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_problem = sse_decode_sync_problem_dto(deserializer);
+    var var_restored = sse_decode_bool(deserializer);
+    var var_accountNow = sse_decode_opt_String(deserializer);
+    return SyncFailureDto(
+      problem: var_problem,
+      restored: var_restored,
+      accountNow: var_accountNow,
+    );
+  }
+
+  @protected
+  SyncProblemDto sse_decode_sync_problem_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SyncProblemDto.values[inner];
+  }
+
+  @protected
   SyncResultDto sse_decode_sync_result_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_changed = sse_decode_bool(deserializer);
@@ -6708,6 +6796,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_8(self.score, serializer);
     sse_encode_opt_String(self.warning, serializer);
     sse_encode_list_String(self.suggestions, serializer);
+  }
+
+  @protected
+  void sse_encode_sync_failure_dto(
+    SyncFailureDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_sync_problem_dto(self.problem, serializer);
+    sse_encode_bool(self.restored, serializer);
+    sse_encode_opt_String(self.accountNow, serializer);
+  }
+
+  @protected
+  void sse_encode_sync_problem_dto(
+    SyncProblemDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

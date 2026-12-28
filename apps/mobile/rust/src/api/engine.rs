@@ -290,6 +290,31 @@ pub async fn knows_account(
     Ok(engine()?.knows_account(id, last).await?)
 }
 
+/// Why a sync, a join or a rejoin through the session `token` failed with the
+/// error `kind` and `code`. `client_id`: the account's, as this device has it.
+pub async fn why_sync_failed(
+    server: String,
+    token: String,
+    client_id: String,
+    kind: String,
+    code: Option<String>,
+) -> BridgeResult<SyncFailureDto> {
+    let id = parse_uuid(&client_id)?;
+    let api = super::account::server_api(&server)?;
+    let session = super::account::session(token)?;
+    let e = engine()?;
+    let _hold = hold()?;
+    on_own_thread(move || async move {
+        let failed = velvet_core::problem::Failed {
+            kind: &kind,
+            code: code.as_deref(),
+        };
+        let why = velvet_core::problem::why_sync_failed(&e, &api, &session, id, failed).await;
+        Ok(why.into())
+    })
+    .await
+}
+
 /// Combines this device with the account's new history
 /// (after a key rotation).
 pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
