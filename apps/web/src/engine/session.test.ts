@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "../core/generated/Me";
+import type { SyncFailure } from "../core/generated/SyncFailure";
+import type { SyncProblem } from "../core/generated/SyncProblem";
 import { type SessionDeps, chooseLocalOnly, deviceModeOf, forgetAccount, pendingOutcome, settleAborted, signedSession, syncAttempt } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
@@ -11,6 +13,8 @@ const KEY = "k".repeat(43);
 const NEW_KEY = "n".repeat(43);
 
 const err = (kind: string, message = kind, code?: string) => new Error(JSON.stringify({ kind, message, ...(code && { code }) }));
+
+const why = (problem: SyncProblem, restored = false): SyncFailure => ({ problem, restored, account_now: null });
 
 const me = (client_id: string): Me => ({ email: "a@example.test", email_verified: true, client_id, key_format: 2 });
 
@@ -44,7 +48,8 @@ function fakes(initial: Partial<SettingsMap>, over: Partial<SessionDeps> = {}) {
       log.push("me");
       return Promise.resolve(me(ID));
     },
-    knowsAccount: () => Promise.resolve(false),
+    // (The core's own tests cover its answers.)
+    whySyncFailed: (_x, e) => Promise.resolve(why(e.kind === "sync_unreachable" ? "offline" : "error")),
     isMoved: () => {
       log.push("isMoved");
       return Promise.resolve(false);
@@ -81,59 +86,37 @@ describe("syncAttempt", () => {
   });
 
   it("signed_out deletes the session and keeps the key", async () => {
-    const f = fakes(signedIn, { syncSession: () => Promise.reject(err("signed_out")) });
+    const f = fakes(signedIn, { syncSession: () => Promise.reject(err("signed_out")), whySyncFailed: () => Promise.resolve(why("signed_out")) });
     expect((await syncAttempt(f.deps)).status).toBe("signed_out");
     expect(f.kv.has("session")).toBe(false);
     expect(f.kv.get("encryptionKey")).toBe(KEY);
     expect(f.kv.get("account")).toEqual(signedIn.account);
   });
 
-  it("rotation in progress is its own status", async () => {
-    const f = fakes(signedIn, { syncSession: () => Promise.reject(err("rotation_in_progress")) });
-    expect((await syncAttempt(f.deps)).status).toBe("rotation_in_progress");
-  });
-
-  it("rejected asks me: unconfirmed", async () => {
+  it("asks the core why it failed, with this device's account and the error", async () => {
+    const asked: unknown[] = [];
     const f = fakes(signedIn, {
-      syncSession: () => Promise.reject(err("sync_rejected")),
-      me: () => Promise.reject(err("email_unconfirmed")),
+      syncSession: () => Promise.reject(err("account", "This account is disabled.", "account_disabled")),
+      whySyncFailed: (x, e) => {
+        asked.push([x.server, x.token, x.account.clientId, e.kind, e.code]);
+        return Promise.resolve(why("disabled"));
+      },
     });
-    expect((await syncAttempt(f.deps)).status).toBe("email_unconfirmed");
+    expect(await syncAttempt(f.deps)).toEqual({ status: "disabled" });
+    expect(asked).toEqual([[SERVER, signedIn.session, ID, "account", "account_disabled"]]);
     expect(f.kv.has("session")).toBe(true);
   });
 
-  it("rejected asks me: disabled", async () => {
-    const f = fakes(signedIn, {
-      syncSession: () => Promise.reject(err("sync_rejected")),
-      me: () => Promise.reject(err("account", "This account is disabled.", "account_disabled")),
-    });
-    expect((await syncAttempt(f.deps)).status).toBe("disabled");
-  });
-
-  it("rejected asks me: another client id signs out", async () => {
-    const f = fakes(signedIn, {
-      syncSession: () => Promise.reject(err("sync_rejected")),
-      me: () => Promise.resolve(me(OTHER)),
-    });
-    expect((await syncAttempt(f.deps)).status).toBe("signed_out");
-    expect(f.kv.has("session")).toBe(false);
-    expect(f.kv.get("encryptionKey")).toBe(KEY);
-  });
-
-  it("rejected asks me: a client id from before says the server was restored, until the next sign-in", async () => {
-    const f = fakes(signedIn, {
-      syncSession: () => Promise.reject(err("sync_rejected")),
-      me: () => Promise.resolve(me(OTHER)),
-      knowsAccount: (id) => Promise.resolve(id === OTHER),
-    });
-    expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out", restored: true });
-    expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out", restored: true });
-  });
-
-  it("rejected asks me: the same account stays rejected", async () => {
-    const f = fakes(signedIn, { syncSession: () => Promise.reject(err("sync_rejected")) });
-    expect((await syncAttempt(f.deps)).status).toBe("rejected");
+  it("a failure the core can't be asked about is an error", async () => {
+    const f = fakes(signedIn, { syncSession: () => Promise.reject(err("sync_rejected")), whySyncFailed: () => Promise.reject(err("storage")) });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "error", error: { kind: "sync_rejected", message: "sync_rejected" } });
     expect(f.kv.has("session")).toBe(true);
+  });
+
+  it("a restored server signs out and says so until the next sign-in", async () => {
+    const f = fakes(signedIn, { syncSession: () => Promise.reject(err("sync_rejected")), whySyncFailed: () => Promise.resolve(why("signed_out", true)) });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out", restored: true });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out", restored: true });
   });
 
   it("unreachable and an opaque redirect is moved", async () => {
@@ -219,7 +202,7 @@ describe("syncAttempt", () => {
   it("a join that needs a choice is history_mismatch", async () => {
     const f = fakes(
       { ...signedIn, lastClientId: OTHER },
-      { joinSession: () => Promise.reject(err("invalid_input", "choose how to join", "choose_join")) },
+      { joinSession: () => Promise.reject(err("invalid_input", "choose how to join", "choose_join")), whySyncFailed: () => Promise.resolve(why("history_mismatch")) },
     );
     expect((await syncAttempt(f.deps)).status).toBe("history_mismatch");
     expect(f.kv.get("lastClientId")).toBe(OTHER);

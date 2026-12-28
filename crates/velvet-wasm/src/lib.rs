@@ -36,13 +36,7 @@ fn js_err(e: VelvetError) -> JsError {
 /// `choose_join` for the core's rejoin and join refusals.
 fn error_body(e: &VelvetError) -> serde_json::Value {
     let mut body = serde_json::json!({"kind": e.kind(), "message": e.to_string()});
-    let code = match e {
-        VelvetError::Account { code, .. } => Some(code.as_str()),
-        e if velvet_core::join::is_other_tasks(e) => Some("other_tasks"),
-        e if velvet_core::engine::is_choose_join(e) => Some("choose_join"),
-        _ => None,
-    };
-    if let Some(code) = code {
+    if let Some(code) = e.code() {
         body["code"] = serde_json::Value::String(code.to_string());
     }
     body
@@ -305,6 +299,30 @@ impl VelvetWasm {
         let id = last_client(Some(client_id))?.unwrap_or_default();
         let last = last_client(last_client_id)?;
         self.engine.knows_account(id, last).await.map_err(js_err)
+    }
+
+    /// Why a sync, a join or a rejoin through the session `token` failed with
+    /// the error `kind` and `code`: a `SyncFailure`. `client_id`: the
+    /// account's, as this device has it.
+    #[wasm_bindgen(js_name = whySyncFailed)]
+    pub async fn why_sync_failed(
+        &self,
+        server: String,
+        token: String,
+        client_id: String,
+        kind: String,
+        code: Option<String>,
+    ) -> Res<String> {
+        let id = uuid::Uuid::parse_str(&client_id).map_err(|_| invalid("bad client id"))?;
+        let failed = velvet_core::problem::Failed {
+            kind: &kind,
+            code: code.as_deref(),
+        };
+        let api = account::server_api(&server)?;
+        let session = account::session(token)?;
+        to_json(
+            &velvet_core::problem::why_sync_failed(&self.engine, &api, &session, id, failed).await,
+        )
     }
 
     /// `join` through a session; `mode` also takes "Rejoin". Returns

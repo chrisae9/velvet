@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 484653366;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 882936453;
 
 // Section: executor
 
@@ -2375,6 +2375,53 @@ fn wire__crate__api__engine__watch_changes_impl(
         },
     )
 }
+fn wire__crate__api__engine__why_sync_failed_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "why_sync_failed",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_server = <String>::sse_decode(&mut deserializer);
+            let api_token = <String>::sse_decode(&mut deserializer);
+            let api_client_id = <String>::sse_decode(&mut deserializer);
+            let api_kind = <String>::sse_decode(&mut deserializer);
+            let api_code = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::types::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::engine::why_sync_failed(
+                            api_server,
+                            api_token,
+                            api_client_id,
+                            api_kind,
+                            api_code,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 
 // Section: dart2rust
 
@@ -3889,6 +3936,40 @@ impl SseDecode for crate::api::types::StrengthDto {
     }
 }
 
+impl SseDecode for crate::api::types::SyncFailureDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_problem = <crate::api::types::SyncProblemDto>::sse_decode(deserializer);
+        let mut var_restored = <bool>::sse_decode(deserializer);
+        let mut var_accountNow = <Option<String>>::sse_decode(deserializer);
+        return crate::api::types::SyncFailureDto {
+            problem: var_problem,
+            restored: var_restored,
+            account_now: var_accountNow,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::SyncProblemDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::types::SyncProblemDto::Offline,
+            1 => crate::api::types::SyncProblemDto::SignedOut,
+            2 => crate::api::types::SyncProblemDto::Rejected,
+            3 => crate::api::types::SyncProblemDto::HistoryMismatch,
+            4 => crate::api::types::SyncProblemDto::EmailUnconfirmed,
+            5 => crate::api::types::SyncProblemDto::RotationInProgress,
+            6 => crate::api::types::SyncProblemDto::RotationUnfinished,
+            7 => crate::api::types::SyncProblemDto::Disabled,
+            8 => crate::api::types::SyncProblemDto::UpdateRequired,
+            9 => crate::api::types::SyncProblemDto::Error,
+            _ => unreachable!("Invalid variant for SyncProblemDto: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::SyncResultDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4190,6 +4271,7 @@ fn pde_ffi_dispatcher_primary_impl(
         }
         65 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
         66 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__engine__why_sync_failed_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5545,6 +5627,57 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::StrengthDto>
     for crate::api::types::StrengthDto
 {
     fn into_into_dart(self) -> crate::api::types::StrengthDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SyncFailureDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.problem.into_into_dart().into_dart(),
+            self.restored.into_into_dart().into_dart(),
+            self.account_now.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SyncFailureDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SyncFailureDto>
+    for crate::api::types::SyncFailureDto
+{
+    fn into_into_dart(self) -> crate::api::types::SyncFailureDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SyncProblemDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Offline => 0.into_dart(),
+            Self::SignedOut => 1.into_dart(),
+            Self::Rejected => 2.into_dart(),
+            Self::HistoryMismatch => 3.into_dart(),
+            Self::EmailUnconfirmed => 4.into_dart(),
+            Self::RotationInProgress => 5.into_dart(),
+            Self::RotationUnfinished => 6.into_dart(),
+            Self::Disabled => 7.into_dart(),
+            Self::UpdateRequired => 8.into_dart(),
+            Self::Error => 9.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SyncProblemDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SyncProblemDto>
+    for crate::api::types::SyncProblemDto
+{
+    fn into_into_dart(self) -> crate::api::types::SyncProblemDto {
         self
     }
 }
@@ -7061,6 +7194,39 @@ impl SseEncode for crate::api::types::StrengthDto {
         <u8>::sse_encode(self.score, serializer);
         <Option<String>>::sse_encode(self.warning, serializer);
         <Vec<String>>::sse_encode(self.suggestions, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SyncFailureDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::types::SyncProblemDto>::sse_encode(self.problem, serializer);
+        <bool>::sse_encode(self.restored, serializer);
+        <Option<String>>::sse_encode(self.account_now, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SyncProblemDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::types::SyncProblemDto::Offline => 0,
+                crate::api::types::SyncProblemDto::SignedOut => 1,
+                crate::api::types::SyncProblemDto::Rejected => 2,
+                crate::api::types::SyncProblemDto::HistoryMismatch => 3,
+                crate::api::types::SyncProblemDto::EmailUnconfirmed => 4,
+                crate::api::types::SyncProblemDto::RotationInProgress => 5,
+                crate::api::types::SyncProblemDto::RotationUnfinished => 6,
+                crate::api::types::SyncProblemDto::Disabled => 7,
+                crate::api::types::SyncProblemDto::UpdateRequired => 8,
+                crate::api::types::SyncProblemDto::Error => 9,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

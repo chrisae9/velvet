@@ -53,11 +53,11 @@ pub(crate) fn api(server: &ServerUrl) -> AccountApi<FetchHttp> {
     AccountApi::new(server.clone(), FetchHttp)
 }
 
-fn server_api(server: &str) -> Res<AccountApi<FetchHttp>> {
+pub(crate) fn server_api(server: &str) -> Res<AccountApi<FetchHttp>> {
     Ok(api(&ServerUrl::parse(server).map_err(js_err)?))
 }
 
-fn session(token: String) -> Res<Session> {
+pub(crate) fn session(token: String) -> Res<Session> {
     Session::new(token).map_err(js_err)
 }
 

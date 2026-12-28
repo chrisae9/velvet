@@ -2774,6 +2774,12 @@ mod tests {
         };
         let last = Some(has.client_id);
         if me.client_id != has.client_id && e.knows_account(me.client_id, last).await? {
+            let refused = VelvetError::SyncRejected("no".into());
+            let (api_now, id) = (api(&now), has.client_id);
+            let why =
+                crate::problem::why_sync_failed(e, &api_now, &now.session, id, (&refused).into());
+            let why = why.await;
+            assert!(why.restored && why.account_now == Some(me.client_id));
             let (api, cfg) = (api(&now), now.config(false));
             let done = crate::rotation::put_back(
                 e,

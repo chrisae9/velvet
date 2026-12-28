@@ -13,6 +13,7 @@ import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { SessionInfo } from "../core/generated/SessionInfo";
 import type { Strength } from "../core/generated/Strength";
 import type { SearchQuery } from "../core/generated/SearchQuery";
+import type { SyncProblem } from "../core/generated/SyncProblem";
 
 /** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has an account. */
 export type DeviceMode = "welcome" | "local" | "synced";
@@ -27,21 +28,7 @@ export type SyncState = {
    * `moved`: the server redirects elsewhere (reload to follow it). `update_required`: the data is from a newer Velvet (writes and
    * syncs stop until this one is updated; reading keeps working). `moved`, `disabled` and `update_required` stop background syncs.
    */
-  status:
-    | "idle"
-    | "syncing"
-    | "offline"
-    | "error"
-    | "rejected"
-    | "history_mismatch"
-    | "local"
-    | "signed_out"
-    | "email_unconfirmed"
-    | "rotation_in_progress"
-    | "rotation_unfinished"
-    | "disabled"
-    | "update_required"
-    | "moved";
+  status: "idle" | "syncing" | "local" | "moved" | SyncProblem;
   lastSyncedMs: number | null;
   /** With `signed_out`: the server was restored to before this device's key. */
   restored?: true;
@@ -272,22 +259,4 @@ export function toErrorBody(e: unknown): ErrorBody {
     // not JSON
   }
   return { kind: "storage", message };
-}
-
-/** The sync status a failed sync shows; `error` for failures with no status of their own (they are logged). */
-export function syncStatusFor(kind: ErrorKind): SyncState["status"] {
-  switch (kind) {
-    case "sync_rejected":
-      return "rejected";
-    case "history_mismatch":
-    case "signed_out":
-    case "rotation_in_progress":
-    case "email_unconfirmed":
-    case "update_required":
-      return kind;
-    case "sync_unreachable":
-      return "offline";
-    default:
-      return "error";
-  }
 }

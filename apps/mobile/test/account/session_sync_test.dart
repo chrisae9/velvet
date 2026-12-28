@@ -396,6 +396,17 @@ void main() {
       expect(a.leftOut, 1);
     });
 
+    test("a failure the core can't be asked about is an error", () async {
+      final r = await rig();
+      r.engine
+        ..fail('syncSession', err('sync_rejected'))
+        ..fail('whySyncFailed', err('storage'));
+      final a = await syncAttempt(r.deps);
+      expect(a.status, SyncStatus.error);
+      expect(a.failure, 'sync_rejected');
+      expect(r.backend.values['session'], token);
+    });
+
     test('a join that needs a choice is history_mismatch', () async {
       final r = await rig(lastClientId: other);
       r.engine.fail('joinSession', err('invalid_input', code: 'choose_join'));
@@ -541,6 +552,21 @@ void main() {
         expect(r.backend.values['session'], token2);
       },
     );
+
+    test("a refusal on the old session doesn't say the new one's server was "
+        'restored', () async {
+      final r = await rig();
+      r.engine
+        ..known = {other}
+        ..fail('syncSession', err('sync_rejected'))
+        ..answer(
+          'me',
+          (_) =>
+              r.backend.write('session', token2).then<MeDto>((_) => me(other)),
+        );
+      await syncAttempt(background(r));
+      expect(r.settings.serverRestored, isNot(true));
+    });
 
     test("a refusal after this device's own key replacement is "
         'rotation_unfinished, never a sign-out', () async {

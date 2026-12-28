@@ -38,11 +38,11 @@ pub(crate) fn api(server: &ServerUrl) -> BridgeResult<AccountApi<ReqwestHttp>> {
     Ok(AccountApi::new(server.clone(), ReqwestHttp::new()?))
 }
 
-fn server_api(server: &str) -> BridgeResult<AccountApi<ReqwestHttp>> {
+pub(crate) fn server_api(server: &str) -> BridgeResult<AccountApi<ReqwestHttp>> {
     api(&ServerUrl::parse(server)?)
 }
 
-fn session(token: String) -> BridgeResult<Session> {
+pub(crate) fn session(token: String) -> BridgeResult<Session> {
     Ok(Session::new(token)?)
 }
 

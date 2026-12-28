@@ -120,6 +120,22 @@ Future<bool> knowsAccount({required String clientId, String? lastClientId}) =>
       lastClientId: lastClientId,
     );
 
+/// Why a sync, a join or a rejoin through the session `token` failed with the
+/// error `kind` and `code`. `client_id`: the account's, as this device has it.
+Future<SyncFailureDto> whySyncFailed({
+  required String server,
+  required String token,
+  required String clientId,
+  required String kind,
+  String? code,
+}) => RustLib.instance.api.crateApiEngineWhySyncFailed(
+  server: server,
+  token: token,
+  clientId: clientId,
+  kind: kind,
+  code: code,
+);
+
 /// Combines this device with the account's new history
 /// (after a key rotation).
 Future<RejoinDto> rejoin({required SessionConfigDto cfg}) =>

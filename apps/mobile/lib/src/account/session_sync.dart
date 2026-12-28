@@ -1,7 +1,7 @@
 // One sync attempt through the account's session, shared by the app's
 // SyncController and the WorkManager task: the port of the web's
-// `apps/web/src/engine/session.ts` (the CLI's `sync`, `sync_error` and
-// `rejected_why`), plus the pending-key settle. Unlike the web, Android
+// `apps/web/src/engine/session.ts`. What a failure means is the core's answer
+// (`whySyncFailed`), the same in every app. Unlike the web, Android
 // follows a server move itself (the daily check and the check after an
 // unreachable sync), so it has no `moved` status.
 
@@ -386,67 +386,41 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
   );
 }
 
-/// The status of a failed attempt (the CLI's `sync_error`).
+/// The status of a failed attempt, as the core says (`whySyncFailed`).
 Future<Attempt> _failed(SessionDeps deps, SignedSession x, Object e) async {
   if (e is! VelvetException) return _otherFailure(e);
-  switch (e.kind) {
-    case 'signed_out':
-      // The key and the tasks stay; a session stored meanwhile stays too.
-      await deleteSessionIf(deps.secrets, x.token);
-      return const Attempt(SyncStatus.signedOut);
-    case 'sync_rejected':
-      return _rejectedWhy(deps, x);
-    case 'sync_unreachable':
-      return const Attempt(SyncStatus.offline);
-    case 'account' when e.code == 'account_disabled':
-      return const Attempt(SyncStatus.disabled);
-  }
-  // The core's join refusal: it needs a mode.
-  if (e.code == 'choose_join') return const Attempt(SyncStatus.historyMismatch);
-  final status = statusFor(e.kind);
-  return Attempt(status, failure: status == SyncStatus.error ? e.kind : null);
-}
-
-/// Why the session route refused (the CLI's `rejected_why`): asks `me`.
-Future<Attempt> _rejectedWhy(SessionDeps deps, SignedSession x) async {
-  final MeDto me;
+  final SyncFailureDto why;
   try {
-    me = await deps.engine.me(x.server, x.token);
-  } on VelvetException catch (e) {
-    if (e.kind == 'email_unconfirmed') {
-      return const Attempt(SyncStatus.emailUnconfirmed);
-    }
-    if (e.kind == 'account' && e.code == 'account_disabled') {
-      return const Attempt(SyncStatus.disabled);
-    }
-    if (e.kind == 'signed_out') {
-      await deleteSessionIf(deps.secrets, x.token);
-      return const Attempt(SyncStatus.signedOut);
-    }
-    return const Attempt(SyncStatus.rejected);
+    why = await deps.engine.whySyncFailed(
+      x.server,
+      x.token,
+      x.account.clientId,
+      e.kind,
+      e.code,
+    );
   } on Object {
-    return const Attempt(SyncStatus.rejected);
+    // The core couldn't be asked: what failed is all there is to say.
+    return Attempt(SyncStatus.error, failure: e.kind);
   }
-  if (me.clientId != x.account.clientId) {
+  final status = statusOf(why.problem);
+  if (status == SyncStatus.signedOut) {
     // This device's own replacement, committed while this attempt ran on the
-    // old client id: the next app sync adopts it.
-    final pending = await deps.secrets.pendingKey.read();
-    if (pending != null && pending.clientId == me.clientId) {
-      return const Attempt(SyncStatus.rotationUnfinished);
-    }
-    // The key was replaced on another device: sign in again with the new one.
-    // Or the server was restored to before it was.
-    try {
-      if (await deps.engine.knowsAccount(me.clientId, x.account.clientId)) {
-        deps.settings.serverRestored = true;
+    // old client id: the next app sync adopts it. Read now, not before the
+    // server was asked: the app may be replacing the key beside a background
+    // run.
+    final now = why.accountNow;
+    if (now != null) {
+      final pending = await deps.secrets.pendingKey.read();
+      if (pending != null && pending.clientId == now) {
+        return const Attempt(SyncStatus.rotationUnfinished);
       }
-    } on VelvetException {
-      // Only the words for it are lost.
     }
-    await deleteSessionIf(deps.secrets, x.token);
-    return const Attempt(SyncStatus.signedOut);
+    // The key and the tasks stay; a session stored meanwhile stays too.
+    if (await deleteSessionIf(deps.secrets, x.token) && why.restored) {
+      deps.settings.serverRestored = true;
+    }
   }
-  return const Attempt(SyncStatus.rejected);
+  return Attempt(status, failure: status == SyncStatus.error ? e.kind : null);
 }
 
 /// A failure that isn't the server's answer: being offline for a socket or
@@ -457,23 +431,22 @@ Attempt _otherFailure(Object e) {
     return const Attempt(SyncStatus.offline);
   }
   if (e is VelvetException) {
-    return Attempt(statusFor(e.kind), failure: e.kind);
+    return Attempt(SyncStatus.error, failure: e.kind);
   }
   return Attempt(SyncStatus.error, failure: e.runtimeType.toString());
 }
 
-/// The status of an error kind (the web's `syncStatusFor`); an unknown kind
-/// is an error.
-SyncStatus statusFor(String kind) => switch (kind) {
-  // Never an error to the person: offline, last synced unchanged.
-  'sync_unreachable' => SyncStatus.offline,
-  'sync_rejected' => SyncStatus.rejected,
-  'history_mismatch' => SyncStatus.historyMismatch,
-  'signed_out' => SyncStatus.signedOut,
-  'rotation_in_progress' => SyncStatus.rotationInProgress,
-  'email_unconfirmed' => SyncStatus.emailUnconfirmed,
-  'update_required' => SyncStatus.updateRequired,
-  _ => SyncStatus.error,
+SyncStatus statusOf(SyncProblemDto p) => switch (p) {
+  SyncProblemDto.offline => SyncStatus.offline,
+  SyncProblemDto.signedOut => SyncStatus.signedOut,
+  SyncProblemDto.rejected => SyncStatus.rejected,
+  SyncProblemDto.historyMismatch => SyncStatus.historyMismatch,
+  SyncProblemDto.emailUnconfirmed => SyncStatus.emailUnconfirmed,
+  SyncProblemDto.rotationInProgress => SyncStatus.rotationInProgress,
+  SyncProblemDto.rotationUnfinished => SyncStatus.rotationUnfinished,
+  SyncProblemDto.disabled => SyncStatus.disabled,
+  SyncProblemDto.updateRequired => SyncStatus.updateRequired,
+  SyncProblemDto.error => SyncStatus.error,
 };
 
 /// The outcome of [settleAborted].

@@ -210,6 +210,16 @@ abstract class EngineApi {
     String? lastClientId,
   );
 
+  /// Why a sync, a join or a rejoin through the session [token] failed with the
+  /// error [kind] and [code]. [clientId]: the account's, as this device has it.
+  Future<SyncFailureDto> whySyncFailed(
+    String server,
+    String token,
+    String clientId,
+    String kind,
+    String? code,
+  );
+
   /// This device had the account under [clientId], now or before its key was
   /// replaced. [lastClientId]: of the account it last synced with.
   Future<bool> knowsAccount(String clientId, String? lastClientId);
@@ -651,6 +661,23 @@ class RustEngineApi implements EngineApi {
     String current,
   ) => _guardAsync(
     () => rust.putBack(cfg: cfg, password: password, current: current),
+  );
+
+  @override
+  Future<SyncFailureDto> whySyncFailed(
+    String server,
+    String token,
+    String clientId,
+    String kind,
+    String? code,
+  ) => _guardAsync(
+    () => rust.whySyncFailed(
+      server: server,
+      token: token,
+      clientId: clientId,
+      kind: kind,
+      code: code,
+    ),
   );
 
   @override
