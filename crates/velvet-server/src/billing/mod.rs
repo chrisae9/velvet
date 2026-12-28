@@ -482,17 +482,40 @@ fn page(answer: &Value) -> ApiResult {
     }
 }
 
+/// `STRIPE_FREE_COUPON`, if it is 100% off, forever. Any other would ask for a
+/// card at some point.
+async fn free_coupon(service: &Service) -> Result<Option<&str>, StripeError> {
+    let Some(coupon) = service.cfg.free_coupon.as_deref() else {
+        return Ok(None);
+    };
+    let path = format!("coupons/{coupon}");
+    let found = service.client.get(&path, &[]).await?;
+    let fits = found["percent_off"].as_f64() == Some(100.0) && found["duration"] == "forever";
+    Ok(fits.then_some(coupon))
+}
+
 /// The promotion code `code`, if it can still be used and gives a free account.
 async fn free_code(service: &Service, code: &str) -> Result<String, ApiError> {
+    let invalid = || ApiError::new(StatusCode::NOT_FOUND, "code_invalid");
+    let code = code.trim();
+    if code.is_empty() {
+        return Err(invalid());
+    }
     let query = [("code", code), ("active", "true"), ("limit", "1")];
     let found = service.client.get("promotion_codes", &query).await;
     let found = &found.map_err(Failed::from)?["data"][0];
     let coupon = &found["promotion"]["coupon"];
     let coupon = coupon.as_str().or(coupon["id"].as_str());
-    match (found["id"].as_str(), coupon) {
-        (Some(id), Some(c)) if service.cfg.free_coupon.as_deref() == Some(c) => Ok(id.to_string()),
-        _ => Err(ApiError::new(StatusCode::NOT_FOUND, "code_invalid")),
+    let same = |c: &str| c.eq_ignore_ascii_case(code);
+    let id = found["id"].as_str().ok_or_else(invalid)?;
+    if !found["code"].as_str().is_some_and(same) || coupon != service.cfg.free_coupon.as_deref() {
+        return Err(invalid());
     }
+    if free_coupon(service).await.map_err(Failed::from)?.is_none() {
+        warn!("billing: STRIPE_FREE_COUPON isn't 100% off forever; its codes are refused");
+        return Err(invalid());
+    }
+    Ok(id.to_string())
 }
 
 /// The account's Stripe customer, made if it has none. Under the account's lock.
@@ -513,12 +536,10 @@ async fn customer_of(
     let Some(customer) = made["id"].as_str() else {
         return Err(StripeError::unreadable().into());
     };
-    let customer = customer.to_string();
-    state
+    let stored = state
         .db
-        .set_stripe_customer(account.id, customer.clone())
-        .await?;
-    Ok(customer)
+        .set_stripe_customer(account.id, customer.to_string());
+    Ok(stored.await?)
 }
 
 /// What [`comp`] did.
@@ -537,12 +558,8 @@ pub(crate) async fn comp(
 ) -> Result<Comped, String> {
     let failed = |e: Failed| e.to_string();
     let set = "Set STRIPE_FREE_COUPON to a coupon of 100% off, forever.";
-    let coupon = service.cfg.free_coupon.as_deref().ok_or(set)?;
-    let found = service.client.get(&format!("coupons/{coupon}"), &[]).await;
-    let found = found.map_err(|e| e.to_string())?;
-    if found["percent_off"].as_f64() != Some(100.0) || found["duration"] != "forever" {
-        return Err(set.into());
-    }
+    let coupon = free_coupon(service).await.map_err(|e| e.to_string())?;
+    let coupon = coupon.ok_or(set)?;
     let locked = lock(state, service, account).await;
     let (_guard, account) = locked
         .map_err(|e| e.to_string())?
@@ -576,6 +593,10 @@ pub(crate) async fn comp(
     ];
     let made = service.client.post("subscriptions", &form).await;
     made.map_err(|e| e.to_string())?;
+    // The running server may have opened one meanwhile.
+    close_pages(service, &customer)
+        .await
+        .map_err(|e| format!("it has one, but closing its checkout pages failed: {e}"))?;
     let account = ask(state, service, account).await.map_err(failed)?;
     match account.billing.free && account.billing.status.as_deref() == Some("active") {
         true => Ok(Comped::Now),
@@ -620,10 +641,10 @@ async fn link_customer(
         }
         None => {
             let id = account.id;
-            state
-                .db
-                .set_stripe_customer(id, customer.to_string())
-                .await?;
+            let stored = state.db.set_stripe_customer(id, customer.to_string());
+            if stored.await? != customer {
+                return Ok(None);
+            }
             info!(account = id, "billing: linked to a customer made in Stripe");
             Ok(state.db.account_by_id(id).await?)
         }
@@ -714,7 +735,22 @@ pub(crate) async fn checkout(
         ]);
     }
     let made = service.client.post("checkout/sessions", &form).await;
-    page(&made.map_err(Failed::from)?)
+    let made = made.map_err(Failed::from)?;
+    // `admin comp` runs in its own process, without this lock.
+    let list = subscriptions(service, &customer)
+        .await
+        .map_err(Failed::from)?;
+    let subs = list["data"].as_array().map_or(&[][..], Vec::as_slice);
+    if subs
+        .iter()
+        .any(|s| s["status"].as_str().is_some_and(is_running))
+    {
+        close_pages(service, &customer)
+            .await
+            .map_err(Failed::from)?;
+        return Err(ApiError::new(StatusCode::CONFLICT, "already_subscribed"));
+    }
+    page(&made)
 }
 
 /// `POST billing/portal` -> `{url}`, from a device: Stripe's page to manage

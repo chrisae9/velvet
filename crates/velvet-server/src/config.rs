@@ -68,8 +68,8 @@ pub struct StripeConfig {
     pub trial_days: u32,
     /// `STRIPE_FREE_COUPON`: a subscription with this coupon is a free account.
     pub free_coupon: Option<String>,
-    /// `BILLING_START_ANYWAY` [false]: switch billing on although accounts have
-    /// no subscription and will stop syncing.
+    /// `BILLING_START_ANYWAY` [false]: switch billing on although some accounts
+    /// have no running subscription and will stop syncing.
     pub start_anyway: bool,
     /// `REFUND_DAYS` [14]: how long after their first payment people can ask
     /// for it back.
@@ -149,7 +149,10 @@ impl StripeConfig {
             support_email,
             refund_policy_url: get("REFUND_POLICY_URL"),
             free_coupon: get("STRIPE_FREE_COUPON"),
-            start_anyway: get("BILLING_START_ANYWAY").is_some_and(|v| v == "true" || v == "1"),
+            start_anyway: match get("BILLING_START_ANYWAY") {
+                Some(v) => parse_bool(&v).ok_or("BILLING_START_ANYWAY must be true or false")?,
+                None => false,
+            },
             grace_hours: days("RENEWAL_GRACE_HOURS", 72)?,
             sync_off_days: days("LAPSE_SYNC_OFF_DAYS", 30)?,
             delete_days: days("LAPSE_DELETE_DAYS", 90)?,

@@ -273,22 +273,25 @@ impl VelvetServer {
     }
 
     /// To call before serving: an error if billing is being switched on while
-    /// accounts have no subscription, since those would stop syncing.
+    /// accounts have no running subscription, since those would stop syncing.
     pub fn check_billing_start(&self) -> Result<(), String> {
         let stripe = self.state.cfg.stripe.as_ref();
         let anyway = stripe.is_some_and(|s| s.start_anyway);
+        let now = self.state.now_ms();
+        let grace = stripe.map_or(0, |s| i64::from(s.grace_hours) * 60 * 60 * 1000);
         let without = self
             .state
             .db
-            .note_billing(stripe.is_some(), anyway)
+            .note_billing(stripe.is_some(), anyway, now - grace, now)
             .map_err(|e| format!("reading the database failed: {e}"))?;
         if without == 0 || anyway {
             return Ok(());
         }
         Err(format!(
-            "billing is on, and accounts without a subscription would stop syncing: {without}. \
-             Give them free ones with `velvet-server admin comp <email>`, or set \
-             BILLING_START_ANYWAY=true"
+            "billing is on, and accounts without a running subscription would stop syncing: \
+             {without}. Run `velvet-server admin billing-refresh` in case they renewed, give them \
+             free ones with `velvet-server admin comp <email>`, or set BILLING_START_ANYWAY=true. \
+             Until then, unset the STRIPE_ settings to serve without billing"
         ))
     }
 
