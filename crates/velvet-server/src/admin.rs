@@ -10,7 +10,9 @@
 //! - `reset-link <email>`: a password reset link to pass on.
 //! - `disable <email>`, `enable <email>`.
 //! - `delete <email> --yes`: purges the account's sync data, then deletes it.
+//!   Its subscription is cancelled first.
 //! - `list`: every account.
+//! - `billing-refresh`: asks Stripe again what every account has paid for.
 //! - `orphans`: client ids in the sync database no account owns. Deletes
 //!   nothing.
 
@@ -24,7 +26,7 @@ use crate::accounts::api::new_client_id;
 use crate::accounts::db::{Account, DbError, EmailPurpose};
 use crate::accounts::rotation::{lock_account, purge_and_delete};
 use crate::accounts::secret::{dummy_hash, normalize_email, normalize_new_email};
-use crate::{AppState, Config, SignupMode, VelvetServer, mail, ms, now_ms};
+use crate::{AppState, Config, SignupMode, VelvetServer, billing, mail, ms, now_ms};
 
 const USAGE: &str = "usage: velvet-server admin <command>
   create-user <email>
@@ -34,6 +36,7 @@ const USAGE: &str = "usage: velvet-server admin <command>
   enable <email>
   delete <email> --yes
   list
+  billing-refresh
   orphans";
 
 /// Runs one command (`args` are the words after `admin`) on the databases in
@@ -87,6 +90,10 @@ async fn command(args: &[String], cfg: &Config, out: &mut impl Write) -> Result<
         "list" => {
             Parsed::new(rest, &[], &[])?.no_positional()?;
             list(state, out).await
+        }
+        "billing-refresh" => {
+            Parsed::new(rest, &[], &[])?.no_positional()?;
+            billing_refresh(state, out).await
         }
         "orphans" => {
             Parsed::new(rest, &[], &[])?.no_positional()?;
@@ -189,11 +196,19 @@ async fn delete(
 ) -> Result<(), String> {
     let account = find(state, email).await?;
     if !yes {
+        let billed = match account.billing.customer {
+            Some(_) => " and cancels its subscription",
+            None => "",
+        };
         return Err(format!(
-            "delete removes {} and all its tasks for good. Run it again with --yes to go ahead.",
+            "delete removes {} and all its tasks for good{billed}. Run it again with --yes to go ahead.",
             account.email
         ));
     }
+    // The running server could still start a checkout: its locks are its own.
+    let ended = billing::end_for_deletion(state, &account)
+        .await
+        .map_err(|e| format!("{} wasn't deleted. {}", account.email, e.message()))?;
     // The running server's `sync_writes` locks are in its own process and
     // don't order this against its writes (they only order this against
     // itself); SQLite's locking does. Each
@@ -215,7 +230,17 @@ async fn delete(
             account.email
         )
     })?;
-    say(out, format!("Deleted {} and its tasks.", account.email))
+    say(out, format!("Deleted {} and its tasks.", account.email))?;
+    // Sent here: this process ends before a background send would.
+    if let (Some((subject, body)), Some(mailer)) = (ended.mail, &state.mailer) {
+        let sent = mailer.send(&account.email, subject, &body).await;
+        let done = match sent {
+            Ok(()) => "Cancelled its subscription and sent an email about it.",
+            Err(_) => "Cancelled its subscription. The email about it couldn't be sent.",
+        };
+        say(out, done.to_string())?;
+    }
+    Ok(())
 }
 
 async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
@@ -254,6 +279,20 @@ async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
         say(out, line.join("  ").trim_end().to_string())?;
     }
     Ok(())
+}
+
+async fn billing_refresh(state: &AppState, out: &mut impl Write) -> Result<(), String> {
+    let service = state.billing.as_ref().ok_or("Billing is off.")?;
+    let (asked, failed) = billing::refresh_due(state, service, i64::MAX)
+        .await
+        .map_err(|e| format!("asking Stripe stopped: {e}"))?;
+    say(
+        out,
+        format!(
+            "Asked about {}; {failed} failed.",
+            count(asked as u64, "account")
+        ),
+    )
 }
 
 async fn orphans(state: &AppState, out: &mut impl Write) -> Result<(), String> {

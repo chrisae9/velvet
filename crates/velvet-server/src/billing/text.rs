@@ -1,0 +1,171 @@
+//! Every sentence people read about billing, with its day counts and
+//! addresses from the settings ([`StripeConfig`]). The apps show
+//! [`delete_warning`] as it is, so a change here needs no new app version.
+//!
+//! The website says the same in its terms and refund policy
+//! (`apps/site/src/policy.ts`): change both together.
+
+use chrono::{DateTime, Utc};
+
+use super::is_running;
+use crate::accounts::db::Billing;
+use crate::config::StripeConfig;
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// What deleting the account means for its subscription.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Deletion {
+    /// It is in the free trial.
+    Trial,
+    /// Nothing was ever paid.
+    Unpaid,
+    /// The first payment can still be refunded, until this time.
+    Refundable(i64),
+    /// It could be until this time.
+    TooLate(i64),
+}
+
+/// `None` when there is nothing to say: no running subscription, or a free one.
+pub(crate) fn deletion(cfg: &StripeConfig, b: &Billing, now_ms: i64) -> Option<Deletion> {
+    let status = b.status.as_deref().filter(|s| is_running(s) && !b.free)?;
+    if status == "trialing" {
+        return Some(Deletion::Trial);
+    }
+    let Some(paid) = b.first_paid_ms else {
+        return Some(Deletion::Unpaid);
+    };
+    // To the end of the last day, since people only see the date.
+    let last_day = (paid + i64::from(cfg.refund_days) * DAY_MS).div_euclid(DAY_MS);
+    let until = (last_day + 1) * DAY_MS - 1;
+    Some(if now_ms <= until {
+        Deletion::Refundable(until)
+    } else {
+        Deletion::TooLate(until)
+    })
+}
+
+/// Shown before the account is deleted, after what happens to the tasks.
+pub(crate) fn delete_warning(cfg: &StripeConfig, what: Deletion) -> String {
+    let support = &cfg.support_email;
+    match what {
+        Deletion::Trial => "This also ends your free trial. You won't be charged.".into(),
+        Deletion::Unpaid => "This also cancels your subscription now.".into(),
+        Deletion::Refundable(until) => format!(
+            "This also cancels your subscription now. To get your first payment back, \
+             email {support} by {}.",
+            date(until)
+        ),
+        Deletion::TooLate(_) => {
+            "This also cancels your subscription now. The time left isn't refunded.".into()
+        }
+    }
+}
+
+/// Subject and body of the email after the account is deleted.
+pub(crate) fn deleted_mail(cfg: &StripeConfig, what: Deletion) -> (&'static str, String) {
+    let support = &cfg.support_email;
+    let money = match what {
+        Deletion::Trial => "Your free trial has ended, and you won't be charged.".to_string(),
+        Deletion::Unpaid => {
+            "Your subscription is cancelled, and you won't be charged again.".to_string()
+        }
+        Deletion::Refundable(until) => format!(
+            "Your subscription is cancelled, and you won't be charged again. You can still get \
+             your first payment back: email {support} from this address by {}.",
+            date(until)
+        ),
+        Deletion::TooLate(until) => format!(
+            "Your subscription is cancelled, and you won't be charged again. The {} day refund \
+             window ended on {}, so the remaining time will not be refunded.",
+            cfg.refund_days,
+            date(until)
+        ),
+    };
+    let policy = match &cfg.refund_policy_url {
+        Some(url) => format!("Refund policy: {url}\n"),
+        None => String::new(),
+    };
+    (
+        "Your Velvet account is deleted",
+        format!(
+            "Your Velvet account and the server's copy of your tasks are deleted. Your devices \
+             keep their tasks.\n\n{money}\n\n{policy}Questions: {support}\n"
+        ),
+    )
+}
+
+/// `January 11, 2027`, in UTC.
+fn date(ms: i64) -> String {
+    DateTime::<Utc>::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .format("%B %-d, %Y")
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(refund_days: u32) -> StripeConfig {
+        StripeConfig {
+            key: String::new(),
+            webhook_secret: String::new(),
+            price_month: String::new(),
+            price_year: String::new(),
+            trial_days: 14,
+            free_coupon: None,
+            refund_days,
+            support_email: "help@example.com".into(),
+            refund_policy_url: Some("https://example.com/refunds".into()),
+            api: String::new(),
+        }
+    }
+
+    fn billing(status: &str, first_paid_ms: Option<i64>) -> Billing {
+        Billing {
+            status: Some(status.into()),
+            first_paid_ms,
+            ..Billing::default()
+        }
+    }
+
+    /// December 28, 2026, 15:00 UTC.
+    const PAID: i64 = 1_798_470_000_000;
+
+    #[test]
+    fn the_refund_window_follows_the_setting() {
+        let b = billing("active", Some(PAID));
+        let at = |days: u32, now| deletion(&cfg(days), &b, now).unwrap();
+        // The whole last day counts.
+        let end = PAID.div_euclid(DAY_MS) * DAY_MS + 15 * DAY_MS;
+        assert_eq!(at(14, end - 1), Deletion::Refundable(end - 1));
+        assert_eq!(at(14, end), Deletion::TooLate(end - 1));
+        assert!(matches!(at(30, end), Deletion::Refundable(_)));
+        let shown = delete_warning(&cfg(14), at(14, PAID));
+        assert!(
+            shown.ends_with("email help@example.com by January 11, 2027."),
+            "{shown}"
+        );
+        let (_, mail) = deleted_mail(&cfg(14), at(14, end));
+        assert!(mail.contains("The 14 day refund window ended on January 11, 2027, so the remaining time will not be refunded."));
+        assert!(
+            mail.contains("Refund policy: https://example.com/refunds\n"),
+            "{mail}"
+        );
+    }
+
+    #[test]
+    fn each_kind_of_account_gets_its_own_words() {
+        let what = |b: &Billing| deletion(&cfg(14), b, PAID);
+        assert_eq!(what(&billing("trialing", None)), Some(Deletion::Trial));
+        assert_eq!(what(&billing("past_due", None)), Some(Deletion::Unpaid));
+        assert_eq!(what(&billing("canceled", Some(PAID))), None);
+        assert_eq!(what(&Billing::default()), None);
+        let free = Billing {
+            free: true,
+            ..billing("active", None)
+        };
+        assert_eq!(what(&free), None);
+    }
+}

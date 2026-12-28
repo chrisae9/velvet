@@ -36,6 +36,25 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 | `ENDPOINT_HOSTS`       | any host       | Comma-separated push endpoint hosts allowed to register (see [Endpoint hosts](#endpoint-hosts)). Your ntfy's host, or `ntfy.sh`. |
 | `LOG_LEVEL`            | `info`         | `error`, `warn`, `info`, `debug` or `trace`. Other crates log at `warn` and above only. |
 
+Billing, for a server that sells sync through Stripe. Unset, there is no billing. The first five
+turn it on together (some of them is a start-up error), and it needs `SMTP_URL` and
+`REQUIRE_EMAIL_CONFIRMATION`:
+
+| Variable                | Default | Meaning |
+| ----------------------- | ------- | ------- |
+| `STRIPE_KEY`            | unset   | A restricted key. |
+| `STRIPE_WEBHOOK_SECRET` | unset   | The signing secret of the webhook that calls `<PREFIX>/billing/webhook`. |
+| `STRIPE_PRICE_MONTH`    | unset   | The monthly price's id. |
+| `STRIPE_PRICE_YEAR`     | unset   | The yearly price's id. |
+| `SUPPORT_EMAIL`         | unset   | Where people write to about billing. |
+| `STRIPE_TRIAL_DAYS`     | `14`    | Length of the free trial, once per account, with a card; `0` for none. |
+| `REFUND_DAYS`           | `14`    | Days after their first payment in which people can ask for it back. Refunds are made by hand; this is what the texts say. |
+| `REFUND_POLICY_URL`     | unset   | Linked from the texts about refunds. |
+| `STRIPE_FREE_COUPON`    | unset   | A subscription with this coupon counts as a free account. |
+
+The wording itself is in `crates/velvet-server/src/billing/text.rs`. If the website has terms, keep
+them in step.
+
 Booleans take `true`/`false`, `1`/`0`, `yes`/`no` or `on`/`off`. An invalid value is a start-up
 error naming the variable.
 
@@ -141,7 +160,16 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST rotate/begin`    | device + password | `{password}` → `{pending_client_id}`: starts a key rotation; the old id is write-blocked. |
 | `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged (by the hourly sweep if that fails or the server stops first). |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
-| `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. |
+| `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. With billing on, its subscription is cancelled at once first; if that fails, `502 billing_unavailable` and nothing is deleted. An email then says so, and whether a refund is still possible. |
+| `POST billing/checkout` | device            | `{interval}` (`month` or `year`) → `{url}`: Stripe's page for a new subscription. `409 already_subscribed` while one is running. |
+| `POST billing/portal`  | device            | `{url}`: Stripe's page to manage the subscription. `409 no_subscription` for an account that never had one. |
+
+The `billing` routes are there only with billing on. Then `info` has `"billing": true`, and `me` has
+`"billing": {status, interval, free, ends, paid_until, trial_used, delete_warning, refund_policy}`, as Stripe last answered:
+`status` is `none` or Stripe's own, and `paid_until` is in milliseconds. `delete_warning` is the
+sentence to show before the account is deleted (`null` for none). The server asks Stripe
+again when a webhook comes, once a day, and on `admin billing-refresh`; a webhook's own content is
+never used. `502 billing_unavailable` when Stripe can't be reached.
 
 "device + password": a device session (an agent token gets `403 device_required`) and the
 account's password (`401 wrong_password`). Names (`device_name`, token `name`) are trimmed and
@@ -214,6 +242,7 @@ docker compose exec velvet-server velvet-server admin <command>
 | `disable <email>`, `enable <email>` | A disabled account can't sign in or sync; its data stays. |
 | `delete <email> --yes` | Purges the account's sync data (and a pending rotation's), then deletes the account. Without `--yes` it changes nothing and exits 1 with an error asking for `--yes`. |
 | `list` | `EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC`, one row per account. Last sync is the latest use of any of its sessions, in UTC. |
+| `billing-refresh` | With billing on: asks Stripe again what every account has paid for. |
 | `orphans` | Client ids in the sync database that no account owns (left from before accounts), one per line, then the count. Deletes nothing. |
 
 Each exits 0, or 1 with the error on stderr.
