@@ -98,6 +98,25 @@ test("sync asks for a subscription, pauses when it ends, and goes on when it is 
   await expect(page.getByRole("button", { name: PAUSED })).toHaveCount(0);
 });
 
+test("the live channel stays open while sync is paused", async ({ freshPage: page }) => {
+  await routeSync(page, server.url);
+  await openApp(page, { paired: false });
+  const email = await confirmedAccount(page);
+  paidUntil(email, -50);
+  expect(await syncStatus(page)).toBe("subscription_lapsed");
+  const visible = (v: boolean) =>
+    page.evaluate((v) => {
+      Object.defineProperty(document, "visibilityState", { value: v ? "visible" : "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, v);
+  // Closed while the page is hidden; opened again for the paused account.
+  await visible(false);
+  await page.waitForTimeout(500);
+  const opened = page.waitForRequest((r) => r.url().endsWith("/push/events"));
+  await visible(true);
+  await opened;
+});
+
 test("signing in to an account without a subscription says so before it asks for the key", async ({ freshPage: page, browser }) => {
   await routeSync(page, server.url);
   await openApp(page, { paired: false });
