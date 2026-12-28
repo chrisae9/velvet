@@ -407,6 +407,7 @@ async fn who_may_open_the_pages() {
     for body in [
         json!({ "interval": "month" }),
         json!({ "interval": "month", "consent": " " }),
+        json!({ "interval": "month", "consent": "a".repeat(2001) }),
     ] {
         assert_eq!(
             call(&b.server, "POST", "billing/checkout", Some(&token), body)
@@ -783,8 +784,11 @@ const DELETED_SOON: &str = "Your synced tasks will be deleted soon";
 const DELETED: &str = "Your synced tasks are deleted";
 
 async fn lapsed() -> Lapsed {
+    lapsed_at(now_ms()).await
+}
+
+async fn lapsed_at(until: i64) -> Lapsed {
     let b = billed().await;
-    let until = now_ms();
     let (account, token) = b.subscribed(subscription("active", until)).await;
     let up = add_version(&b.server.s(&token), account.client_id, Uuid::nil()).await;
     assert_eq!(up.status(), 200);
@@ -896,17 +900,17 @@ async fn after_the_end_come_the_stages_and_their_emails() {
     l.pass(2).await;
     assert_eq!(l.subjects(), [PAUSED, STOPS_SOON]);
     assert_eq!(l.sync().await[0], ok());
-    l.pass(7).await;
+    l.pass(8).await;
     assert_eq!(stage().await, "off");
     let off = no("subscription_lapsed");
     assert_eq!(l.sync().await, [off.clone(), off]);
-    l.pass(51).await;
+    l.pass(50).await;
     assert_eq!(l.subjects(), [PAUSED, STOPS_SOON, STOPPED]);
     l.pass(2).await;
     assert_eq!(l.subjects().last().unwrap(), DELETED_SOON);
     l.pass(5).await;
     assert!(l.kept());
-    l.pass(2).await;
+    l.pass(4).await;
     assert!(!l.kept());
     l.pass(30).await;
     let all = [PAUSED, STOPS_SOON, STOPPED, DELETED_SOON, DELETED];
@@ -947,8 +951,8 @@ async fn a_renewal_in_the_last_moment_keeps_the_copy() {
             .await
             .unwrap()
             .unwrap();
-    l.b.clock.advance(DAY * 2);
-    asked.billing.checked_ms = Some(now_ms() + 94 * DAY_MS);
+    l.b.clock.advance(DAY * 4);
+    asked.billing.checked_ms = Some(now_ms() + 96 * DAY_MS);
     l.b.server
         .db
         .set_billing(asked.id, asked.billing)
@@ -966,7 +970,7 @@ async fn a_failed_deletion_never_hits_a_returned_account() {
     let l = lapsed().await;
     l.pass(92).await;
     l.b.server.service.fail_next_purges(1);
-    l.b.clock.advance(DAY * 2);
+    l.b.clock.advance(DAY * 4);
     l.b.server.service.sweep().await;
     assert!(l.kept());
     assert_ne!(l.subjects().last().unwrap(), DELETED);
@@ -981,7 +985,7 @@ async fn a_failed_deletion_never_hits_a_returned_account() {
     let l = lapsed().await;
     l.pass(92).await;
     l.b.server.service.fail_next_purges(1);
-    l.pass(3).await;
+    l.pass(5).await;
     assert!(!l.kept());
     assert_eq!(l.subjects().last().unwrap(), DELETED);
 }
@@ -997,8 +1001,13 @@ async fn nothing_is_sent_or_deleted_without_stripes_answer() {
         assert!(l.kept(), "{down}");
         assert_eq!(l.subjects(), before);
     }
-    // Stripe still tries to collect.
+    // It answers, but doesn't show the subscription.
     l.b.down(None);
+    l.b.set(vec![]);
+    l.pass(5).await;
+    assert!(l.kept());
+    assert_eq!(l.subjects(), before);
+    // Stripe still tries to collect.
     l.b.set(vec![subscription("past_due", now_ms() + DAY_MS)]);
     l.pass(5).await;
     assert!(l.kept());
@@ -1013,7 +1022,7 @@ async fn after_a_long_outage_the_email_still_comes_a_week_before() {
     assert_eq!(l.subjects(), [DELETED_SOON]);
     l.pass(6).await;
     assert!(l.kept());
-    l.pass(2).await;
+    l.pass(4).await;
     assert!(!l.kept());
 }
 
@@ -1058,7 +1067,7 @@ async fn an_email_that_cant_be_sent_holds_the_deletion() {
     l.pass(6).await;
     assert!(l.kept());
     assert_eq!(subjects(&mailer.inner.sent()), [DELETED_SOON]);
-    l.pass(2).await;
+    l.pass(4).await;
     assert!(!l.kept());
 }
 
@@ -1088,4 +1097,66 @@ async fn a_yearly_renewal_is_announced_once() {
         b.server.service.sweep().await;
         assert!(subjects(&b.mailer.sent()).is_empty());
     }
+}
+
+#[tokio::test]
+async fn nothing_is_deleted_before_the_named_day_is_over_everywhere() {
+    // The paid time ended half an hour into a day in UTC.
+    let l = lapsed_at(now_ms().div_euclid(DAY_MS) * DAY_MS - DAY_MS + DAY_MS / 48).await;
+    l.pass(90).await;
+    let sent = l.b.mailer.sent();
+    let mail = sent.last().unwrap();
+    assert_eq!(mail.subject, DELETED_SOON);
+    let named = mail.body.split(" on ").nth(1).unwrap();
+    let named = named.split('.').next().unwrap();
+    let named = chrono::NaiveDate::parse_from_str(named, "%B %d, %Y").unwrap();
+    let midnight = named.and_time(chrono::NaiveTime::MIN).and_utc();
+    // The last place where that day ends is 12 hours behind UTC.
+    let over = midnight.timestamp_millis() + DAY_MS * 3 / 2;
+    let mut passed = 90 * DAY_MS;
+    while l.kept() {
+        assert!(passed < 100 * DAY_MS);
+        l.b.clock.advance(DAY / 24);
+        passed += DAY_MS / 24;
+        l.b.server.service.sweep().await;
+    }
+    assert!(now_ms() + passed >= over);
+}
+
+#[tokio::test]
+async fn while_stripe_collects_no_deletion_is_announced() {
+    let l = lapsed().await;
+    l.b.set(vec![subscription("past_due", now_ms() + DAY_MS)]);
+    l.pass(150).await;
+    assert_eq!(l.subjects(), [PAUSED, STOPS_SOON, STOPPED]);
+    // It gives up: the email comes now, and the week starts.
+    let mut ended = subscription("canceled", now_ms());
+    ended["ended_at"] = json!(now_ms() / 1000 + 150 * 86_400);
+    l.b.set(vec![ended]);
+    l.pass(6).await;
+    assert_eq!(l.subjects().last().unwrap(), DELETED_SOON);
+    assert!(l.kept());
+    l.pass(5).await;
+    assert!(!l.kept());
+}
+
+#[tokio::test]
+async fn an_unfinished_checkout_request_holds_nobody_up() {
+    use tokio::io::AsyncWriteExt;
+    let l = lapsed().await;
+    let base = reqwest::Url::parse(&l.b.server.base).unwrap();
+    let addr = (base.host_str().unwrap(), base.port().unwrap());
+    let mut conn = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "POST {}/account/api/billing/checkout HTTP/1.1\r\nHost: x\r\n\
+         Authorization: Bearer {}\r\nContent-Length: 100\r\n\r\n{{",
+        base.path().trim_end_matches('/'),
+        l.token
+    );
+    conn.write_all(head.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    l.b.clock.advance(DAY * 2);
+    let sweep = l.b.server.service.sweep();
+    let done = tokio::time::timeout(Duration::from_secs(10), sweep).await;
+    assert!(done.is_ok());
 }

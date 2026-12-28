@@ -107,29 +107,9 @@ fn is_running(status: &str) -> bool {
     )
 }
 
-/// What `billing` becomes with Stripe's list of the customer's subscriptions.
-/// An empty list leaves it as it is.
-fn read(list: &Value, old: &Billing, free_coupon: Option<&str>, now_ms: i64) -> Billing {
+/// How long `sub` is paid for; `old` is what the account had before.
+fn paid_until(sub: &Value, old: &Billing) -> Option<i64> {
     let time = |v: &Value| v.as_i64().map(|s| s * 1000);
-    let subs = list["data"].as_array().map_or(&[][..], Vec::as_slice);
-    let status = |s: &Value| s["status"].as_str().unwrap_or_default().to_string();
-    // The one that counts: running, paid ones first, then the latest.
-    let best = subs.iter().max_by_key(|s| {
-        let rank = match status(s).as_str() {
-            "trialing" | "active" => 3,
-            other if is_running(other) => 2,
-            "canceled" => 1,
-            _ => 0,
-        };
-        (rank, s["created"].as_i64())
-    });
-    let mut new = Billing {
-        checked_ms: Some(now_ms),
-        ..old.clone()
-    };
-    let Some(sub) = best else {
-        return new;
-    };
     let item = &sub["items"]["data"][0];
     let (start, end) = (
         time(&item["current_period_start"]),
@@ -141,8 +121,7 @@ fn read(list: &Value, old: &Billing, free_coupon: Option<&str>, now_ms: i64) -> 
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
-    let status = status(sub);
-    new.paid_until_ms = match status.as_str() {
+    match sub["status"].as_str().unwrap_or_default() {
         "trialing" => time(&sub["trial_end"]).or(end),
         "active" => end,
         // Stripe moves on to the next period before that one is paid.
@@ -151,7 +130,48 @@ fn read(list: &Value, old: &Billing, free_coupon: Option<&str>, now_ms: i64) -> 
         "canceled" => earliest(time(&sub["ended_at"]).or(end)),
         // Its first payment never went through.
         _ => None,
+    }
+}
+
+/// Whether `list` shows that `billing`'s subscription has ended and that no
+/// other one is running. An empty or cut-off list shows nothing.
+fn has_ended(list: &Value, billing: &Billing) -> bool {
+    let subs = list["data"].as_array().map_or(&[][..], Vec::as_slice);
+    let status = |s: &Value| s["status"].as_str().unwrap_or_default().to_string();
+    let known = |s: &&Value| s["id"].as_str() == billing.subscription.as_deref();
+    list["has_more"] != true
+        && subs
+            .iter()
+            .find(known)
+            .is_some_and(|s| status(s) == "canceled")
+        && !subs.iter().any(|s| is_running(&status(s)))
+}
+
+/// What `billing` becomes with Stripe's list of the customer's subscriptions.
+/// An empty list leaves it as it is.
+fn read(list: &Value, old: &Billing, free_coupon: Option<&str>, now_ms: i64) -> Billing {
+    let subs = list["data"].as_array().map_or(&[][..], Vec::as_slice);
+    let status = |s: &Value| s["status"].as_str().unwrap_or_default().to_string();
+    let paid = |s: &Value| paid_until(s, old);
+    // The one that counts: running, paid ones first, then the one paid longest.
+    let best = subs.iter().max_by_key(|s| {
+        let rank = match status(s).as_str() {
+            "trialing" | "active" => 3,
+            other if is_running(other) => 2,
+            "canceled" => 1,
+            _ => 0,
+        };
+        (rank, paid(s), s["created"].as_i64())
+    });
+    let mut new = Billing {
+        checked_ms: Some(now_ms),
+        ..old.clone()
     };
+    let Some(sub) = best else {
+        return new;
+    };
+    let item = &sub["items"]["data"][0];
+    new.paid_until_ms = paid(sub);
     new.subscription = sub["id"].as_str().map(String::from);
     new.interval = item["price"]["recurring"]["interval"]
         .as_str()
@@ -165,7 +185,7 @@ fn read(list: &Value, old: &Billing, free_coupon: Option<&str>, now_ms: i64) -> 
         })
     });
     new.trial_used = old.trial_used || subs.iter().any(|s| !s["trial_start"].is_null());
-    new.status = Some(status);
+    new.status = Some(status(sub));
     new
 }
 
@@ -404,6 +424,9 @@ pub(crate) fn shown(state: &AppState, b: &Billing) -> Option<Value> {
     }))
 }
 
+/// The longest consent text kept, in bytes.
+const MAX_CONSENT: usize = 2000;
+
 #[derive(Deserialize)]
 struct CheckoutBody {
     interval: Interval,
@@ -423,16 +446,21 @@ fn service(state: &AppState) -> Result<&Service, ApiError> {
     state.billing.as_ref().ok_or_else(none)
 }
 
-/// The signed-in device's account under its billing lock, at most 10 times a
-/// minute.
-async fn begin(
-    state: &AppState,
-    service: &Service,
-    headers: &HeaderMap,
-) -> Result<(Vec<OwnedRwLockWriteGuard<()>>, Account), ApiError> {
+/// The signed-in device's account, at most 10 times a minute.
+async fn begin(state: &AppState, headers: &HeaderMap) -> Result<Account, ApiError> {
     let caller = device_caller(state, headers).await?;
     limit(state, &format!("billing:{}", caller.account.id), 10, MINUTE)?;
-    lock(state, service, &caller.account)
+    Ok(caller.account)
+}
+
+/// [`lock`] for a request. Read its body first: the sweep waits for this lock,
+/// and a body can take forever to arrive.
+async fn lock_or_refuse(
+    state: &AppState,
+    service: &Service,
+    account: &Account,
+) -> Result<(Vec<OwnedRwLockWriteGuard<()>>, Account), ApiError> {
+    lock(state, service, account)
         .await?
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "signed_out"))
 }
@@ -456,11 +484,12 @@ pub(crate) async fn checkout(
     body: Body,
 ) -> ApiResult {
     let service = service(&state)?;
-    let (_guard, mut account) = begin(&state, service, &headers).await?;
+    let account = begin(&state, &headers).await?;
     let CheckoutBody { interval, consent } = read_json(body).await?;
-    if consent.trim().is_empty() {
+    if consent.trim().is_empty() || consent.len() > MAX_CONSENT {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
     }
+    let (_guard, mut account) = lock_or_refuse(&state, service, &account).await?;
     let customer = match account.billing.customer.clone() {
         Some(customer) => {
             close_pages(service, &customer)
@@ -497,7 +526,7 @@ pub(crate) async fn checkout(
     let now = state.now_ms();
     state
         .db
-        .add_billing_notice(account.id, "consent", now, consent, now)
+        .add_billing_notice(account.id, "consent", now, None, consent, now)
         .await?;
     let web = &state.cfg.web_url;
     let (done, cancelled) = (
@@ -538,7 +567,8 @@ pub(crate) async fn checkout(
 /// the subscription. `409 no_subscription` for an account that never had one.
 pub(crate) async fn portal(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
     let service = service(&state)?;
-    let (_guard, account) = begin(&state, service, &headers).await?;
+    let account = begin(&state, &headers).await?;
+    let (_guard, account) = lock_or_refuse(&state, service, &account).await?;
     let Some(customer) = &account.billing.customer else {
         return Err(ApiError::new(StatusCode::CONFLICT, "no_subscription"));
     };
@@ -644,6 +674,43 @@ mod tests {
         }
         for status in ["incomplete", "incomplete_expired"] {
             assert_eq!(paid(status, json!({})).paid_until_ms, None);
+        }
+    }
+
+    #[test]
+    fn of_two_ended_subscriptions_the_one_paid_longest_counts() {
+        let long = sub("long", "canceled", json!({ "ended_at": 1900 }));
+        let later = sub(
+            "later",
+            "canceled",
+            json!({ "ended_at": 1200, "created": 900 }),
+        );
+        for subs in [vec![long.clone(), later.clone()], vec![later, long]] {
+            let b = after(&Billing::default(), subs);
+            assert_eq!(b.subscription.as_deref(), Some("long"));
+            assert_eq!(b.paid_until_ms, Some(1_900_000));
+        }
+    }
+
+    #[test]
+    fn only_a_full_list_with_the_ended_subscription_shows_the_end() {
+        let b = Billing {
+            subscription: Some("s".into()),
+            ..Billing::default()
+        };
+        let ended = sub("s", "canceled", json!({}));
+        assert!(has_ended(&json!({ "data": [ended] }), &b));
+        let other = sub("t", "canceled", json!({}));
+        let running = sub("t", "past_due", json!({}));
+        for list in [
+            json!({}),
+            json!({ "data": [] }),
+            json!({ "data": [other] }),
+            json!({ "data": [ended, running] }),
+            json!({ "data": [ended], "has_more": true }),
+            json!({ "data": [sub("s", "unpaid", json!({}))] }),
+        ] {
+            assert!(!has_ended(&list, &b), "{list}");
         }
     }
 

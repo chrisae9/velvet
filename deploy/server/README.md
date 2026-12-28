@@ -53,7 +53,7 @@ turn it on together (some of them is a start-up error), and it needs `SMTP_URL` 
 | `RENEWAL_GRACE_HOURS`   | `72`    | Sync stays on this long after the paid date. The days below count from its end. |
 | `LAPSE_SYNC_OFF_DAYS`   | `30`    | Until then devices can read but not upload; then sync is off. |
 | `LAPSE_DELETE_DAYS`     | `90`    | Then the server's copy of the tasks is deleted. The account stays. |
-| `LAPSE_WARN_DAYS`       | `7`     | An email goes out this long before each of the two. Nothing is deleted without it. |
+| `LAPSE_WARN_DAYS`       | `7`     | An email goes out this long before each of the two. Nothing is deleted without it, or before the day it names is over everywhere. |
 | `YEARLY_REMINDER_DAYS`  | `40`    | An email goes out this long before a yearly renewal. |
 | `STRIPE_FREE_COUPON`    | unset   | A subscription with this coupon counts as a free account. |
 

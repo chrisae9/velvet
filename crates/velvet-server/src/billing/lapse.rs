@@ -7,13 +7,14 @@
 //! deletes. Before each of those it asks Stripe again, and without an answer
 //! it does nothing.
 //!
-//! A copy is deleted only when the email about it went out a week before. A
-//! deletion that fails is not noted for `retry_purges`, which knows nothing of
+//! A copy is deleted only when the email about it went out a week before, the
+//! day it named is over everywhere, and Stripe shows the subscription as ended.
+//! A deletion that fails is not noted for `retry_purges`, which knows nothing of
 //! renewals: the next sweep starts over, with Stripe's answer of that hour.
 
 use tracing::{info, warn};
 
-use super::{DAY_MS, Failed, Service, ask, is_running, lock, text};
+use super::{DAY_MS, Failed, Service, ask, has_ended, is_running, lock, subscriptions, text};
 use crate::AppState;
 use crate::accounts::db::{Account, Billing, DbError};
 use crate::accounts::rotation::{has_versions, lock_account, purge_synced};
@@ -42,7 +43,13 @@ impl Stage {
     }
 }
 
-/// When the stages after a paid date start.
+/// When the UTC day of `ms` is over everywhere. People are only told the day,
+/// so what happens on it waits until then.
+fn day_over(ms: i64) -> i64 {
+    (ms.div_euclid(DAY_MS) + 1) * DAY_MS + 12 * HOUR_MS
+}
+
+/// When the stages after a paid date start. The last two are days ([`day_over`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Times {
     pub(crate) read_only: i64,
@@ -63,7 +70,7 @@ pub(crate) fn stage(cfg: &StripeConfig, b: &Billing, now_ms: i64) -> Stage {
     match times(cfg, b) {
         None => Stage::Never,
         Some(t) if now_ms < t.read_only => Stage::On,
-        Some(t) if now_ms < t.sync_off => Stage::ReadOnly,
+        Some(t) if now_ms < day_over(t.sync_off) => Stage::ReadOnly,
         Some(_) => Stage::Off,
     }
 }
@@ -128,18 +135,19 @@ async fn due(
     if now < t.sync_off - warn_ms {
         return once(Notice::ReadOnly).await;
     }
-    if now < t.sync_off {
+    if now < day_over(t.sync_off) {
         return once(Notice::SyncOffSoon).await;
     }
     if now < t.delete - warn_ms {
         return once(Notice::SyncOff).await;
     }
+    // Stripe may still collect for it. The email waits too, so that it always
+    // comes a week before.
+    if b.status.as_deref().is_some_and(is_running) {
+        return Ok(None);
+    }
     match sent(Notice::DeleteSoon).await? {
-        Some(at) if now >= t.delete.max(at + warn_ms) => {
-            // Stripe may still collect for it.
-            let running = b.status.as_deref().is_some_and(is_running);
-            Ok((!running).then_some(Step::Delete))
-        }
+        Some(named) if now >= day_over(t.delete.max(named)) => Ok(Some(Step::Delete)),
         Some(_) => Ok(None),
         // Without a copy on the server there is nothing to say.
         None => {
@@ -178,6 +186,16 @@ async fn step(state: &AppState, service: &Service, account: &Account) -> Result<
         None => Ok(()),
         Some(Step::Send(notice)) => send(state, service, &account, notice).await,
         Some(Step::Delete) => {
+            // `ask` keeps the last answer when Stripe lists nothing. That isn't
+            // enough here.
+            let customer = account.billing.customer.as_deref().unwrap_or_default();
+            if !has_ended(&subscriptions(service, customer).await?, &account.billing) {
+                warn!(
+                    account = account.id,
+                    "billing: Stripe doesn't show the subscription as ended; nothing deleted"
+                );
+                return Ok(());
+            }
             delete(state, &account).await?;
             let deleted_ms = Some(state.now_ms());
             let account = Account {
@@ -232,10 +250,16 @@ async fn send(
         warn!(account = account.id, error = %e, "billing: sending a notice failed");
         return Ok(());
     }
+    let named = match notice {
+        Notice::YearlyReminder => Some(paid),
+        Notice::ReadOnly | Notice::SyncOffSoon => Some(t.sync_off),
+        Notice::SyncOff | Notice::DeleteSoon => Some(t.delete),
+        Notice::Deleted => None,
+    };
     let text = format!("{subject}\n\n{body}");
     state
         .db
-        .add_billing_notice(account.id, notice.as_str(), paid, text, now)
+        .add_billing_notice(account.id, notice.as_str(), paid, named, text, now)
         .await?;
     Ok(())
 }

@@ -138,6 +138,8 @@ const BILLING_SCHEMA: &str = "
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
         kind       TEXT NOT NULL,
         for_ms     INTEGER NOT NULL,
+        -- The day the text names, if it names one.
+        named_ms   INTEGER,
         text       TEXT NOT NULL,
         created_ms INTEGER NOT NULL,
         UNIQUE (account_id, kind, for_ms)
@@ -1558,7 +1560,8 @@ impl Db {
         self.set_account(id, "data_deleted_ms", now_ms).await
     }
 
-    /// When the account got the notice `kind` about `for_ms`.
+    /// The day named in the notice `kind` the account got about `for_ms` (or
+    /// when it was sent).
     pub async fn billing_notice(
         &self,
         account_id: i64,
@@ -1568,7 +1571,7 @@ impl Db {
         self.run(move |conn| {
             Ok(conn
                 .query_row(
-                    "SELECT created_ms FROM billing_notices
+                    "SELECT COALESCE(named_ms, created_ms) FROM billing_notices
                      WHERE account_id = ?1 AND kind = ?2 AND for_ms = ?3",
                     params![account_id, kind, for_ms],
                     |r| r.get(0),
@@ -1584,14 +1587,15 @@ impl Db {
         account_id: i64,
         kind: &'static str,
         for_ms: i64,
+        named_ms: Option<i64>,
         text: String,
         now_ms: i64,
     ) -> Result<()> {
         self.run(move |conn| {
             conn.execute(
-                "INSERT INTO billing_notices (account_id, kind, for_ms, text, created_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
-                params![account_id, kind, for_ms, text, now_ms],
+                "INSERT INTO billing_notices (account_id, kind, for_ms, named_ms, text, created_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
+                params![account_id, kind, for_ms, named_ms, text, now_ms],
             )?;
             Ok(())
         })
