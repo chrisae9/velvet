@@ -76,8 +76,8 @@ pub(crate) fn deleted_mail(cfg: &StripeConfig, what: Deletion) -> (&'static str,
             date(until)
         ),
         Deletion::TooLate(until) => format!(
-            "Your subscription is cancelled, and you won't be charged again. The {} days to ask \
-             for a refund ended on {}, so the time left isn't refunded.",
+            "Your subscription is cancelled, and you won't be charged again. The {} day refund \
+             window ended on {}, so the remaining time will not be refunded.",
             cfg.refund_days,
             date(until)
         ),
@@ -148,7 +148,7 @@ mod tests {
             "{shown}"
         );
         let (_, mail) = deleted_mail(&cfg(14), at(14, end));
-        assert!(mail.contains("The 14 days to ask for a refund ended on January 11, 2027,"));
+        assert!(mail.contains("The 14 day refund window ended on January 11, 2027, so the remaining time will not be refunded."));
         assert!(
             mail.contains("Refund policy: https://example.com/refunds\n"),
             "{mail}"

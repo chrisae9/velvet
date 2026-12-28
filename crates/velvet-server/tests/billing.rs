@@ -620,7 +620,7 @@ async fn the_warning_and_the_email_say_the_same_about_refunds() {
         (
             Some(20),
             "The time left isn't refunded.",
-            "The 14 days to ask for a refund ended on",
+            "The 14 day refund window ended on",
         ),
     ] {
         let b = billed().await;
