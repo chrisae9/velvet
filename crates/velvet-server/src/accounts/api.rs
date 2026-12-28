@@ -66,6 +66,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 pub(crate) fn router(billing: bool) -> Router<Arc<AppState>> {
     let router = if billing {
         Router::new()
+            .route("/billing/plan", get(billing::plan))
             .route("/billing/checkout", post(billing::checkout))
             .route("/billing/portal", post(billing::portal))
     } else {
@@ -272,6 +273,19 @@ pub(crate) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiE
         .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"))?;
     serde_json::from_slice(&bytes)
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad_request"))
+}
+
+/// [`read_json`]; no body is `T`'s default.
+pub(crate) async fn read_json_or_default<T: DeserializeOwned + Default>(
+    body: Body,
+) -> Result<T, ApiError> {
+    let bytes = axum::body::to_bytes(body, MAX_BODY)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"))?;
+    match bytes.is_empty() {
+        true => Ok(T::default()),
+        false => read_json(Body::from(bytes)).await,
+    }
 }
 
 /// The client's IP for rate limits: the rightmost `X-Forwarded-For` entry

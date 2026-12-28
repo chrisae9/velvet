@@ -42,7 +42,7 @@ turn it on together (some of them is a start-up error), and it needs `SMTP_URL` 
 
 | Variable                | Default | Meaning |
 | ----------------------- | ------- | ------- |
-| `STRIPE_KEY`            | unset   | A restricted key. |
+| `STRIPE_KEY`            | unset   | A restricted key. It also reads the two prices. |
 | `STRIPE_WEBHOOK_SECRET` | unset   | The signing secret of the webhook that calls `<PREFIX>/billing/webhook`. |
 | `STRIPE_PRICE_MONTH`    | unset   | The monthly price's id. |
 | `STRIPE_PRICE_YEAR`     | unset   | The yearly price's id. |
@@ -50,6 +50,8 @@ turn it on together (some of them is a start-up error), and it needs `SMTP_URL` 
 | `STRIPE_TRIAL_DAYS`     | `14`    | Length of the free trial, once per account, with a card; `0` for none. |
 | `REFUND_DAYS`           | `14`    | Days after their first payment in which people can ask for it back. Refunds are made by hand; this is what the texts say. |
 | `REFUND_POLICY_URL`     | unset   | Linked from the texts about refunds. |
+| `TERMS_URL`             | unset   | Linked from the plan page. |
+| `BILLING_COUNTRIES`     | unset   | Where it is sold, as two-letter codes: `US,CA`. The plan page then asks where people live (the answer isn't kept), free links included. Unset: everywhere, and nobody is asked. |
 | `RENEWAL_GRACE_HOURS`   | `72`    | Sync stays on this long after the paid date. The days below count from its end. |
 | `LAPSE_SYNC_OFF_DAYS`   | `30`    | Until then devices can read but not upload; then sync is off. |
 | `LAPSE_DELETE_DAYS`     | `90`    | Then the server's copy of the tasks is deleted. The account stays. |
@@ -167,8 +169,9 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged (by the hourly sweep if that fails or the server stops first). |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
 | `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. With billing on, its subscription is cancelled at once first; if that fails, `502 billing_unavailable` and nothing is deleted. An email then says so, and whether a refund is still possible. |
-| `POST billing/checkout` | device            | `{interval, consent, code?}` (`month` or `year`, the text the person agreed to, at most 500 characters, which goes into the subscription's metadata in Stripe with the time, and a promotion code for `STRIPE_FREE_COUPON`, which makes it free and needs no card; `404 code_invalid` if it can't be used) → `{url}`: Stripe's page for a new subscription. `409 already_subscribed` while one is running. |
-| `POST billing/portal`  | device            | `{url}`: Stripe's page to manage the subscription. `409 no_subscription` for an account that never had one. |
+| `GET billing/plan`     | none              | What the plan page says: `{month, year, trial_days, refund_days, countries, terms, refund_policy}`. `month` and `year` are `{amount, currency}` as Stripe has them, in cents. |
+| `POST billing/checkout` | device            | `{interval, consent, code?, country?}` (`month` or `year`, the text the person agreed to, at most 500 characters, which goes into the subscription's metadata in Stripe with the time, and a promotion code for `STRIPE_FREE_COUPON`, which makes it free and needs no card; `404 code_invalid` if it can't be used) → `{url}`: Stripe's page for a new subscription. `409 already_subscribed` while one is running, `403 country_unavailable` if `country` isn't one of `BILLING_COUNTRIES`. |
+| `POST billing/portal`  | device            | `{open?}` → `{url}`: Stripe's page to manage the subscription, or straight to its `cancel` or `card` step. `409 no_subscription` for an account that never had one. |
 
 The `billing` routes are there only with billing on. Then `info` has `"billing": true`, and `me` has
 `"billing": {status, interval, free, ends, paid_until, trial_used, sync, sync_message, sync_off_on, delete_on,

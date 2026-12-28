@@ -78,6 +78,11 @@ pub struct StripeConfig {
     pub support_email: String,
     /// `REFUND_POLICY_URL`: linked from those texts.
     pub refund_policy_url: Option<String>,
+    /// `TERMS_URL`: linked from the plan page.
+    pub terms_url: Option<String>,
+    /// `BILLING_COUNTRIES`: where it is sold, as two-letter codes. `None`:
+    /// everywhere, and nobody is asked where they live.
+    pub countries: Option<Vec<String>>,
     /// `RENEWAL_GRACE_HOURS` [72]: sync stays on this long after the paid date,
     /// for renewals that come in late. The stages count from its end.
     pub grace_hours: u32,
@@ -106,6 +111,8 @@ impl std::fmt::Debug for StripeConfig {
             .field("refund_days", &self.refund_days)
             .field("support_email", &self.support_email)
             .field("refund_policy_url", &self.refund_policy_url)
+            .field("terms_url", &self.terms_url)
+            .field("countries", &self.countries)
             .field("start_anyway", &self.start_anyway)
             .field("grace_hours", &self.grace_hours)
             .field("sync_off_days", &self.sync_off_days)
@@ -148,6 +155,10 @@ impl StripeConfig {
             refund_days: days("REFUND_DAYS", 14)?,
             support_email,
             refund_policy_url: get("REFUND_POLICY_URL"),
+            terms_url: get("TERMS_URL"),
+            countries: get("BILLING_COUNTRIES")
+                .map(|v| countries(&v))
+                .transpose()?,
             free_coupon: get("STRIPE_FREE_COUPON"),
             start_anyway: match get("BILLING_START_ANYWAY") {
                 Some(v) => parse_bool(&v).ok_or("BILLING_START_ANYWAY must be true or false")?,
@@ -170,6 +181,16 @@ impl StripeConfig {
             );
         }
         Ok(Some(cfg))
+    }
+}
+
+/// `US, CA`: two-letter country codes.
+fn countries(v: &str) -> Result<Vec<String>, String> {
+    let codes: Vec<String> = v.split(',').map(|c| c.trim().to_string()).collect();
+    let fits = |c: &String| c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase());
+    match codes.iter().all(fits) {
+        true => Ok(codes),
+        false => Err("BILLING_COUNTRIES must be two-letter codes, such as US,CA".into()),
     }
 }
 
@@ -644,6 +665,13 @@ mod tests {
             assert!(err.contains("LAPSE_WARN_DAYS"), "{k}={v}: {err}");
         }
         assert!(with(("LAPSE_DELETE_DAYS", "38")).is_ok());
+        for bad in ["us", "USA", "US,", "US;CA"] {
+            let err = with(("BILLING_COUNTRIES", bad)).unwrap_err();
+            assert!(err.contains("BILLING_COUNTRIES"), "{bad}: {err}");
+        }
+        let two = with(("BILLING_COUNTRIES", "US, CA")).unwrap();
+        let sold_in = two.stripe.unwrap().countries.unwrap();
+        assert_eq!(sold_in, ["US", "CA"]);
         let none = with(("STRIPE_TRIAL_DAYS", "0")).unwrap();
         assert_eq!(none.stripe.unwrap().trial_days, 0);
     }

@@ -1,5 +1,5 @@
 //! Billing through Stripe, for a server that sells sync. Off unless the
-//! `STRIPE_*` settings are there; then the account API gains
+//! `STRIPE_*` settings are there; then the account API gains `billing/plan`,
 //! `billing/checkout` and `billing/portal`, and Stripe calls
 //! `<prefix>/billing/webhook`.
 //!
@@ -26,7 +26,9 @@ use tokio::sync::OwnedRwLockWriteGuard;
 use tracing::{info, warn};
 
 use crate::AppState;
-use crate::accounts::api::{ApiError, ApiResult, client_ip, device_caller, limit, read_json};
+use crate::accounts::api::{
+    ApiError, ApiResult, client_ip, device_caller, limit, read_json, read_json_or_default,
+};
 use crate::accounts::db::{Account, Billing, DbError};
 use crate::config::StripeConfig;
 use crate::gate::json_response;
@@ -35,7 +37,8 @@ pub(crate) use lapse::Stage;
 use stripe::{Client, StripeError};
 
 const MINUTE: Duration = Duration::from_secs(60);
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * HOUR_MS;
 /// Most bytes in a webhook's body.
 const MAX_EVENT: usize = 1024 * 1024;
 
@@ -46,6 +49,14 @@ pub(crate) struct Service {
     /// One at a time per account (by its `uid`), so that an older answer
     /// never replaces a newer one, and two checkouts don't both go ahead.
     locks: ClientLocks,
+    prices: tokio::sync::Mutex<Prices>,
+}
+
+/// Stripe's two prices, as [`plan`] shows them, and when to ask again.
+#[derive(Default)]
+struct Prices {
+    ask_at: i64,
+    prices: Option<Value>,
 }
 
 impl Service {
@@ -54,6 +65,7 @@ impl Service {
             client: Client::new(&cfg.api, &cfg.key)?,
             cfg: cfg.clone(),
             locks: ClientLocks::default(),
+            prices: Default::default(),
         })
     }
 }
@@ -405,6 +417,69 @@ async fn cancel_all(service: &Service, customer: &str) -> Result<(), StripeError
     Ok(())
 }
 
+/// The monthly and yearly price as Stripe has them: `{month: {amount, currency},
+/// year: {…}}`, the amount in the currency's smallest unit. Anyone can ask, so
+/// Stripe is asked once an hour, and once a minute while that fails; meanwhile
+/// the last answer stays, if there is one.
+async fn prices(state: &AppState, service: &Service) -> Option<Value> {
+    let now = state.now_ms();
+    let mut kept = service.prices.lock().await;
+    if now < kept.ask_at && kept.ask_at - now <= HOUR_MS {
+        return kept.prices.clone();
+    }
+    match ask_prices(service).await {
+        Ok(prices) => {
+            *kept = Prices {
+                ask_at: now + HOUR_MS,
+                prices: Some(prices),
+            }
+        }
+        Err(e) => {
+            warn!(error = %e, "billing: asking for the prices failed");
+            kept.ask_at = now + MINUTE.as_millis() as i64;
+        }
+    }
+    kept.prices.clone()
+}
+
+async fn ask_prices(service: &Service) -> Result<Value, StripeError> {
+    let cfg = &service.cfg;
+    let mut prices = json!({});
+    for (interval, id) in [("month", &cfg.price_month), ("year", &cfg.price_year)] {
+        let price = service.client.get(&format!("prices/{id}"), &[]).await?;
+        let (amount, currency) = (&price["unit_amount"], &price["currency"]);
+        let every = &price["recurring"];
+        if every["interval"] != interval || every["interval_count"] != 1 {
+            warn!(
+                price = id,
+                "billing: this price isn't charged every {interval}"
+            );
+            return Err(StripeError::unreadable());
+        }
+        if !amount.is_i64() || !currency.is_string() {
+            return Err(StripeError::unreadable());
+        }
+        prices[interval] = json!({ "amount": amount, "currency": currency });
+    }
+    Ok(prices)
+}
+
+/// `GET billing/plan`, for anyone: what the plan page says.
+pub(crate) async fn plan(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let service = service(&state)?;
+    let ip = client_ip(state.cfg.trust_forwarded, req.headers(), req.extensions());
+    limit(&state, &format!("plan:{ip}"), 60, MINUTE)?;
+    let unavailable = || ApiError::new(StatusCode::BAD_GATEWAY, "billing_unavailable");
+    let mut plan = prices(&state, service).await.ok_or_else(unavailable)?;
+    let cfg = &service.cfg;
+    plan["trial_days"] = json!(cfg.trial_days);
+    plan["refund_days"] = json!(cfg.refund_days);
+    plan["countries"] = json!(cfg.countries);
+    plan["terms"] = json!(cfg.terms_url);
+    plan["refund_policy"] = json!(cfg.refund_policy_url);
+    Ok(json_response(StatusCode::OK, plan))
+}
+
 /// `billing` in the account API's `me`; `None` with billing off.
 pub(crate) async fn shown(state: &AppState, account: &Account) -> Result<Option<Value>, DbError> {
     let Some(service) = &state.billing else {
@@ -442,6 +517,8 @@ struct CheckoutBody {
     consent: String,
     /// From a free link.
     code: Option<String>,
+    /// Where the person says they live. Only compared, never kept.
+    country: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -654,13 +731,14 @@ async fn link_customer(
     }
 }
 
-/// `POST billing/checkout {interval, consent, code?}` -> `{url}`, from a device: Stripe's page
+/// `POST billing/checkout {interval, consent, code?, country?}` -> `{url}`, from a device: Stripe's page
 /// for a new subscription, with a free trial if the account never had one.
 /// `409 already_subscribed` while one is running. The consent goes into
 /// the subscription's metadata in Stripe, as proof that outlives the account;
 /// Velvet keeps no copy.
 /// With `code`, from a free link, it is free for good and asks for no card; `404
-/// code_invalid` if the code can't be used.
+/// code_invalid` if the code can't be used. `403 country_unavailable` unless
+/// `country` is one of `BILLING_COUNTRIES`, if that is set.
 pub(crate) async fn checkout(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -672,9 +750,15 @@ pub(crate) async fn checkout(
         interval,
         consent,
         code,
+        country,
     } = read_json(body).await?;
     if consent.trim().is_empty() || consent.chars().count() > MAX_CONSENT {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
+    }
+    if let Some(sold_in) = &service.cfg.countries
+        && !country.is_some_and(|c| sold_in.contains(&c))
+    {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "country_unavailable"));
     }
     let promotion = match &code {
         Some(code) => Some(free_code(service, code).await?),
@@ -756,18 +840,57 @@ pub(crate) async fn checkout(
     page(&made)
 }
 
-/// `POST billing/portal` -> `{url}`, from a device: Stripe's page to manage
-/// the subscription. `409 no_subscription` for an account that never had one.
-pub(crate) async fn portal(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+#[derive(Default, Deserialize)]
+struct PortalBody {
+    open: Option<Open>,
+}
+
+/// The step the portal opens at.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Open {
+    Cancel,
+    Card,
+}
+
+/// `POST billing/portal {open?}` -> `{url}`, from a device: Stripe's page to manage
+/// the subscription, or its `cancel` or `card` step. `409 no_subscription`
+/// for an account that never had one.
+pub(crate) async fn portal(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult {
     let service = service(&state)?;
     let account = begin(&state, &headers).await?;
+    let PortalBody { open } = read_json_or_default(body).await?;
     let (_guard, account) = lock_or_refuse(&state, service, &account).await?;
     let Some(customer) = &account.billing.customer else {
         return Err(ApiError::new(StatusCode::CONFLICT, "no_subscription"));
     };
     let back = format!("{}/#/billing/done", state.cfg.web_url);
-    let form = [("customer", customer.as_str()), ("return_url", &back)];
-    let made = service.client.post("billing_portal/sessions", &form).await;
+    let plain = vec![("customer", customer.as_str()), ("return_url", &back)];
+    let mut form = plain.clone();
+    let b = &account.billing;
+    let running = b.status.as_deref().is_some_and(is_running) && !b.ends;
+    match (open, &b.subscription) {
+        (Some(Open::Card), _) => form.push(("flow_data[type]", "payment_method_update")),
+        (Some(Open::Cancel), Some(sub)) if running => form.extend([
+            ("flow_data[type]", "subscription_cancel"),
+            ("flow_data[subscription_cancel][subscription]", sub),
+        ]),
+        _ => {}
+    }
+    let post = |form| async move { service.client.post("billing_portal/sessions", form).await };
+    let made = match post(&form).await {
+        // It ended, or is to end, since Stripe was last asked: the plain page
+        // shows that.
+        Err(e) if e.status == Some(400) && form.len() > plain.len() => {
+            warn!(error = %e, "billing: the portal didn't open at its step; opening its first page");
+            post(&plain).await
+        }
+        made => made,
+    };
     page(&made.map_err(Failed::from)?)
 }
 

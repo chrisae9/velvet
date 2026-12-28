@@ -214,6 +214,8 @@ mod tests {
             refund_days,
             support_email: "help@example.com".into(),
             refund_policy_url: Some("https://example.com/refunds".into()),
+            terms_url: None,
+            countries: None,
             grace_hours: 72,
             sync_off_days: 30,
             delete_days: 90,
