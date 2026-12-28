@@ -956,6 +956,10 @@ async fn rejected_why(
         SyncProblem::Disabled => {
             anyhow!("This account is disabled. Ask the server's operator.")
         }
+        // Renewed in between, or not the server's own answer.
+        _ if e == VelvetError::NotSubscribed => {
+            anyhow!("The server refused this sync (HTTP 402). Try again.")
+        }
         _ => {
             // (A token without account:read can't ask: then the refusal is all there is.)
             let lacks_sync = api.sessions(session).await.is_ok_and(|all| {
@@ -2543,8 +2547,10 @@ mod tests {
         let billing = r#"{"sync":"off","sync_message":"Sync is paused."}"#;
         let said = refused_with(e.clone(), billing, true, r#"["sync"]"#);
         assert_eq!(said, "Sync is paused.");
-        let said = refused_with(e.clone(), "null", true, r#"["sync"]"#);
-        assert_eq!(said, e.to_string());
+        for billing in ["null", r#"{"sync":"on"}"#] {
+            let said = refused_with(e.clone(), billing, true, r#"["sync"]"#);
+            assert_eq!(said, "The server refused this sync (HTTP 402). Try again.");
+        }
     }
 
     #[test]

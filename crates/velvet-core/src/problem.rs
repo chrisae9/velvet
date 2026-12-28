@@ -132,13 +132,13 @@ fn problem_of(failed: Failed<'_>) -> SyncProblem {
 }
 
 async fn why_not_subscribed<H: Http>(api: &AccountApi<H>, session: &Session) -> SyncFailure {
-    let billing = match api.me(session).await {
-        Ok(me) => me.billing,
-        Err(_) => None,
-    };
-    let (sync, message) = match billing {
-        Some(b) => (b.sync, b.sync_message),
-        None => (String::new(), None),
+    let (sync, message) = match api.me(session).await {
+        Ok(me) => match me.billing {
+            Some(b) => (b.sync, b.sync_message),
+            // It sells nothing: something in front of it answered.
+            None => return SyncProblem::Error.into(),
+        },
+        Err(_) => (String::new(), None),
     };
     let problem = match sync.as_str() {
         // Renewed since the sync was refused: the next one goes through.
@@ -336,6 +336,8 @@ mod tests {
             (said("off"), SubscriptionLapsed, Some("Pay.")),
             // Renewed in between.
             (billed(serde_json::json!({"sync": "on"})), Error, None),
+            // A server without billing.
+            (me(ID, true), Error, None),
             // It can't be asked: the core's own words.
             ((0, String::new()), SubscriptionLapsed, Some(own.as_str())),
             (

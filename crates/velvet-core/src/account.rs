@@ -150,7 +150,7 @@ pub struct Me {
     pub client_id: Uuid,
     pub key_format: u8,
     /// `None` on a server without subscriptions.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub billing: Option<Billing>,
 }
@@ -948,14 +948,7 @@ mod tests {
         keys.sort();
         assert_eq!(
             keys,
-            [
-                "billing",
-                "client_id",
-                "email",
-                "email_verified",
-                "key_format",
-                "uid"
-            ]
+            ["client_id", "email", "email_verified", "key_format", "uid"]
         );
         assert_eq!(v["key_format"], json!(2));
         assert_eq!(v["client_id"], json!(Uuid::nil().to_string()));
