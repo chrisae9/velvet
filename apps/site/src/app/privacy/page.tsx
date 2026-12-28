@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Article, Contact, Email } from "@/components/Article";
+import { policy } from "@/policy";
 
 export const metadata: Metadata = {
   title: "Privacy policy: Velvet Tasks",
@@ -113,7 +114,7 @@ export default function Privacy() {
           devices stay until you remove them.
         </li>
         <li>
-          <strong>When your subscription ends:</strong> we keep your encrypted tasks for 90 days so that you can come back, then delete them. We email you before that. Your
+          <strong>When your subscription ends:</strong> we keep your encrypted tasks for {policy.tasksDeletedAfterDays} days so that you can come back, then delete them. We email you before that. Your
           account stays until you delete it.
         </li>
         <li>
