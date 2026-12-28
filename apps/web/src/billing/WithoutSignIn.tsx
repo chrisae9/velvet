@@ -6,7 +6,7 @@ import { errorText } from "../lib/errorText";
 import { OnboardingCard } from "../onboarding/Welcome";
 import { useEngine } from "../state/EngineProvider";
 import { usePlan } from "./Subscription";
-import { CANCEL, NO_SALES, NO_STRIPE, WITHDRAW, withdrawText } from "./text";
+import { CANCEL, NO_SALES, NO_STRIPE, WITHDRAW, orEmail, withdrawText } from "./text";
 
 function failure(e: unknown): string {
   switch (e instanceof EngineError ? e.code : undefined) {
@@ -14,6 +14,8 @@ function failure(e: unknown): string {
       return CANCEL.invalid;
     case "mail_failed":
       return WITHDRAW.failed;
+    case "bad_request":
+      return WITHDRAW.name;
     case "billing_unavailable":
       return NO_STRIPE;
     case "not_found":
@@ -167,7 +169,12 @@ export function WithdrawPage({ onLeave }: { onLeave(): void }) {
             </Typography>
           </>
         )}
-        {error !== null && <Alert severity="error">{error}</Alert>}
+        {error !== null && (
+          <Alert severity="error">
+            {error}
+            {orEmail(plan)}
+          </Alert>
+        )}
         <Buttons>
           <Button onClick={step === "form" ? onLeave : () => setStep("form")} disabled={busy}>
             {step === "form" ? "Not now" : "Back"}

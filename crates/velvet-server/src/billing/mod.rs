@@ -480,6 +480,7 @@ pub(crate) async fn plan(State(state): State<Arc<AppState>>, req: Request) -> Ap
     plan["countries"] = json!(cfg.countries);
     plan["terms"] = json!(cfg.terms_url);
     plan["refund_policy"] = json!(cfg.refund_policy_url);
+    plan["support"] = json!(cfg.support_email);
     Ok(json_response(StatusCode::OK, plan))
 }
 
@@ -970,6 +971,9 @@ pub(crate) async fn cancel(State(state): State<Arc<AppState>>, req: Request) -> 
     open_portal(&state, service, &account, Some(Open::Cancel), &back).await
 }
 
+/// The most withdrawals an hour, from everyone together.
+const MAX_WITHDRAWALS: u32 = 60;
+
 #[derive(Deserialize)]
 struct WithdrawBody {
     name: String,
@@ -991,6 +995,8 @@ pub(crate) async fn withdraw(State(state): State<Arc<AppState>>, req: Request) -
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
     }
     limit(&state, &format!("withdraw:{email}"), 3, HOUR)?;
+    // Support's inbox, and the mail other people wait for.
+    limit(&state, "withdraw", MAX_WITHDRAWALS, HOUR)?;
     let withdrawal = text::Withdrawal {
         name: &name,
         email: &email,

@@ -202,6 +202,8 @@ pub struct Plan {
     pub countries: Option<Vec<String>>,
     pub terms: Option<String>,
     pub refund_policy: Option<String>,
+    /// Where people write to about billing.
+    pub support: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -13,6 +13,7 @@ const plan: Plan = {
   countries: ["US"],
   terms: "https://example.test/terms",
   refund_policy: "https://example.test/refunds",
+  support: "help@example.test",
 };
 const billing = (b: Partial<Billing>): Billing => ({
   sync: "on",

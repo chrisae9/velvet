@@ -17,6 +17,7 @@ const PLAN = {
   countries: ["US"],
   terms: "https://example.test/terms",
   refund_policy: "https://example.test/refunds",
+  support: "help@example.test",
 };
 
 let sink: SmtpSink;
@@ -423,6 +424,11 @@ test("withdrawing takes a name, an address and a second look, and sends a receip
   await button(page, "Back").click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Ana Maria");
   await button(page, "Continue").click();
+  // It counts when it is sent, so when that fails there is another way.
+  await page.route("**/account/api/billing/withdraw", (r) => r.fulfill({ status: 502, json: { error: "mail_failed", message: "x" } }));
+  await button(page, "Confirm withdrawal").click();
+  await expect(page.getByRole("alert")).toHaveText("Couldn't send it. Try again in a moment. Or email it to help@example.test.");
+  await page.unroute("**/account/api/billing/withdraw");
   await button(page, "Confirm withdrawal").click();
   await expect(page.getByText("We got your withdrawal and emailed you a receipt.")).toBeVisible();
   await expect.poll(() => sink.messages.length, { timeout: 15_000 }).toBe(before + 2);

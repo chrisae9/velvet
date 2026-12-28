@@ -111,15 +111,15 @@ pub(crate) struct Withdrawal<'a> {
 impl Withdrawal<'_> {
     fn statement(&self) -> String {
         format!(
-            "I withdraw from my contract for Velvet Tasks Sync.\n\nName: {}\nEmail: {}\nSent: {}\n",
+            "I withdraw from my contract for Velvet Tasks Sync.\n\nName: {}\nSent: {}\n",
             self.name,
-            self.email,
             date_time(self.at_ms)
         )
     }
 }
 
-/// Subject and body of the receipt for a withdrawal.
+/// Subject and body of the receipt for a withdrawal. It leaves out the address
+/// it goes to: that was typed in too, and can look like a link.
 pub(crate) fn withdrawal_receipt(cfg: &StripeConfig, w: &Withdrawal<'_>) -> (&'static str, String) {
     (
         "We got your withdrawal",
@@ -141,9 +141,11 @@ pub(crate) fn withdrawal_notice(w: &Withdrawal<'_>) -> (&'static str, String) {
     (
         "Withdrawal from a Velvet subscription",
         format!(
-            "{}\nCheck the subscription in Stripe, then cancel and refund it there.\n\nThe \
-             address was typed in and isn't confirmed. The receipt went to it.\n",
-            w.statement()
+            "{}Account: {}\n\nThe address was typed in and isn't confirmed. Reply to it and wait \
+             for an answer, then cancel and refund the subscription in Stripe. The withdrawal \
+             counts from the time above.\n",
+            w.statement(),
+            w.email
         ),
     )
 }

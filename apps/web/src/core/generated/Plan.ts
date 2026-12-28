@@ -8,4 +8,8 @@ export type Plan = { month: Price, year: Price, trial_days: number, refund_days:
 /**
  * Two-letter codes of where it is sold; `None`: everywhere.
  */
-countries: Array<string> | null, terms: string | null, refund_policy: string | null, };
+countries: Array<string> | null, terms: string | null, refund_policy: string | null, 
+/**
+ * Where people write to about billing.
+ */
+support: string, };

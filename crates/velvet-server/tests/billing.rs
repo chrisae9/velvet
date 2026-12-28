@@ -534,6 +534,7 @@ async fn the_plan_has_stripes_prices() {
         "countries": null,
         "terms": "https://example.com/terms",
         "refund_policy": "https://example.com/refunds",
+        "support": "help@example.com",
     });
     b.calls();
     for _ in 0..2 {
@@ -738,9 +739,15 @@ async fn a_withdrawal_goes_to_support_and_gets_a_receipt() {
             mail.body.contains("Name: Ana https evil. com\n"),
             "{mail:?}"
         );
-        assert!(mail.body.contains(&format!("Email: {}\n", account.email)));
         assert!(mail.body.contains(" UTC\n"));
     }
+    // Only support is told the address: it was typed in, and can look like a link.
+    assert!(
+        notice
+            .body
+            .contains(&format!("Account: {}\n", account.email))
+    );
+    assert!(!receipt.body.contains(&account.email));
     // Without an account: the same, so that nobody learns who has one.
     assert_eq!(send("Bo", "nobody@example.com").await, same);
     mails(&b.mailer, before + 4).await;

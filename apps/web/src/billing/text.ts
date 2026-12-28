@@ -81,7 +81,10 @@ export const WITHDRAW = {
   confirm: "Confirm withdrawal",
   sent: "We got your withdrawal and emailed you a receipt.",
   failed: "Couldn't send it. Try again in a moment.",
+  name: "Write your name in letters.",
 } as const;
+/** After the reason it couldn't be sent. */
+export const orEmail = (plan: Plan | null) => (plan === null ? "" : ` Or email it to ${plan.support}.`);
 export const withdrawText = (plan: Plan | null) =>
   `${plan === null ? "We" : `Up to ${plan.refund_days} days after your first payment, we`} cancel your subscription and refund you in full. You don't have to say why.`;
 
