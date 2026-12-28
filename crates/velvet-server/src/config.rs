@@ -64,7 +64,7 @@ pub struct StripeConfig {
     pub price_month: String,
     /// `STRIPE_PRICE_YEAR`: the yearly price's id.
     pub price_year: String,
-    /// `STRIPE_TRIAL_DAYS` [7]: `0` for no free trial.
+    /// `STRIPE_TRIAL_DAYS` [14]: `0` for no free trial.
     pub trial_days: u32,
     /// `STRIPE_FREE_COUPON`: a subscription with this coupon is a free account.
     pub free_coupon: Option<String>,
@@ -101,7 +101,7 @@ impl StripeConfig {
             _ => return Err(format!("set all of {}, or none", required.join(", "))),
         };
         let trial_days = match get("STRIPE_TRIAL_DAYS") {
-            None => 7,
+            None => 14,
             Some(v) => v
                 .parse()
                 .map_err(|_| "STRIPE_TRIAL_DAYS must be a whole number")?,
@@ -567,7 +567,7 @@ mod tests {
         let shown = format!("{cfg:?}");
         assert!(!shown.contains("hunter2"), "{shown}");
         let stripe = cfg.stripe.unwrap();
-        assert_eq!((stripe.trial_days, stripe.free_coupon), (7, None));
+        assert_eq!((stripe.trial_days, stripe.free_coupon), (14, None));
         for i in 0..4 {
             let mut some = ALL.to_vec();
             some.remove(i);

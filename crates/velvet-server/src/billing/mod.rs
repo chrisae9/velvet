@@ -419,9 +419,10 @@ pub(crate) async fn checkout(
         ("cancel_url", &cancelled),
     ];
     if service.cfg.trial_days > 0 && !account.billing.trial_used {
-        // No card is needed; without one, the subscription ends with the trial.
+        // The card is taken at the start. If it is removed, the subscription
+        // ends with the trial.
         form.extend([
-            ("payment_method_collection", "if_required"),
+            ("payment_method_collection", "always"),
             ("subscription_data[trial_period_days]", days.as_str()),
             (
                 "subscription_data[trial_settings][end_behavior][missing_payment_method]",

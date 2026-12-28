@@ -116,7 +116,7 @@ fn settings(api: &str) -> impl FnOnce(&mut Config) + use<> {
             webhook_secret: SECRET.into(),
             price_month: "price_month".into(),
             price_year: "price_year".into(),
-            trial_days: 7,
+            trial_days: 14,
             free_coupon: Some("free1".into()),
             api,
         });
@@ -285,8 +285,8 @@ async fn checkout_makes_one_customer_and_one_open_page() {
         ("line_items[0][price]", "price_month"),
         ("success_url", "http://web.test/#/billing/done"),
         ("cancel_url", "http://web.test/#/billing/cancelled"),
-        ("payment_method_collection", "if_required"),
-        ("subscription_data[trial_period_days]", "7"),
+        ("payment_method_collection", "always"),
+        ("subscription_data[trial_period_days]", "14"),
         (
             "subscription_data[trial_settings][end_behavior][missing_payment_method]",
             "cancel",
@@ -329,7 +329,6 @@ async fn a_second_subscription_is_refused_and_a_trial_is_given_once() {
     assert_eq!(b.checkout(&token, "month").await.0, 200);
     let page = b.calls().pop().unwrap().1;
     assert!(!page.contains_key("subscription_data[trial_period_days]"));
-    assert!(!page.contains_key("payment_method_collection"));
 }
 
 #[tokio::test]

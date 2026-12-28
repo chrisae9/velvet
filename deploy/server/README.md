@@ -46,7 +46,7 @@ turn it on together (some of them is a start-up error), and it needs `SMTP_URL` 
 | `STRIPE_WEBHOOK_SECRET` | unset   | The signing secret of the webhook that calls `<PREFIX>/billing/webhook`. |
 | `STRIPE_PRICE_MONTH`    | unset   | The monthly price's id. |
 | `STRIPE_PRICE_YEAR`     | unset   | The yearly price's id. |
-| `STRIPE_TRIAL_DAYS`     | `7`     | Length of the free trial, once per account; `0` for none. |
+| `STRIPE_TRIAL_DAYS`     | `14`    | Length of the free trial, once per account, with a card; `0` for none. |
 | `STRIPE_FREE_COUPON`    | unset   | A subscription with this coupon counts as a free account. |
 
 Booleans take `true`/`false`, `1`/`0`, `yes`/`no` or `on`/`off`. An invalid value is a start-up
