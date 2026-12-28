@@ -1251,21 +1251,27 @@ class StrengthDto {
 
 /// The core's `SyncFailure`. `restored`: with `SignedOut`, the server was
 /// restored to before this device's key. `account_now`: the account's client
-/// id, when the server said it isn't this device's.
+/// id, when the server said it isn't this device's. `message`: what to show
+/// instead of the app's own words.
 class SyncFailureDto {
   final SyncProblemDto problem;
   final bool restored;
   final String? accountNow;
+  final String? message;
 
   const SyncFailureDto({
     required this.problem,
     required this.restored,
     this.accountNow,
+    this.message,
   });
 
   @override
   int get hashCode =>
-      problem.hashCode ^ restored.hashCode ^ accountNow.hashCode;
+      problem.hashCode ^
+      restored.hashCode ^
+      accountNow.hashCode ^
+      message.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1274,7 +1280,8 @@ class SyncFailureDto {
           runtimeType == other.runtimeType &&
           problem == other.problem &&
           restored == other.restored &&
-          accountNow == other.accountNow;
+          accountNow == other.accountNow &&
+          message == other.message;
 }
 
 /// The core's `SyncProblem`.
@@ -1286,6 +1293,8 @@ enum SyncProblemDto {
   emailUnconfirmed,
   rotationInProgress,
   rotationUnfinished,
+  subscriptionRequired,
+  subscriptionLapsed,
   disabled,
   updateRequired,
   error,

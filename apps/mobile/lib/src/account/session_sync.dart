@@ -30,6 +30,11 @@ enum SyncStatus {
   emailUnconfirmed,
   rotationInProgress,
   rotationUnfinished,
+
+  /// The account never had a subscription, or it ended: the server says what
+  /// to show ([Attempt.message]).
+  subscriptionRequired,
+  subscriptionLapsed,
   disabled,
 
   /// The data is from a newer Velvet: this one reads it but neither writes
@@ -175,7 +180,8 @@ typedef Replayed = ({int applied, int leftOut});
 /// time moves). [changed]: the engine changed. [applied]: how many of this
 /// device's changes an adopted key's rejoin added, [leftOut] how many it left
 /// out. [putBack]: how many changes the server had lost and this device put
-/// back. [failure]: the error's kind or type, for a log line (never its message).
+/// back. [message]: what to show for the status, when the server says.
+/// [failure]: the error's kind or type, for a log line (never its message).
 class Attempt {
   final SyncStatus status;
   final bool synced;
@@ -185,6 +191,7 @@ class Attempt {
   final int putBack;
 
   final KeySettled? keySettled;
+  final String? message;
   final String? failure;
 
   const Attempt(
@@ -195,6 +202,7 @@ class Attempt {
     this.leftOut = 0,
     this.putBack = 0,
     this.keySettled,
+    this.message,
     this.failure,
   });
 
@@ -208,6 +216,7 @@ class Attempt {
           leftOut: leftOut,
           putBack: putBack,
           keySettled: k,
+          message: message,
           failure: failure,
         );
 
@@ -420,7 +429,11 @@ Future<Attempt> _failed(SessionDeps deps, SignedSession x, Object e) async {
       deps.settings.serverRestored = true;
     }
   }
-  return Attempt(status, failure: status == SyncStatus.error ? e.kind : null);
+  return Attempt(
+    status,
+    message: why.message,
+    failure: status == SyncStatus.error ? e.kind : null,
+  );
 }
 
 /// A failure that isn't the server's answer: being offline for a socket or
@@ -444,6 +457,8 @@ SyncStatus statusOf(SyncProblemDto p) => switch (p) {
   SyncProblemDto.emailUnconfirmed => SyncStatus.emailUnconfirmed,
   SyncProblemDto.rotationInProgress => SyncStatus.rotationInProgress,
   SyncProblemDto.rotationUnfinished => SyncStatus.rotationUnfinished,
+  SyncProblemDto.subscriptionRequired => SyncStatus.subscriptionRequired,
+  SyncProblemDto.subscriptionLapsed => SyncStatus.subscriptionLapsed,
   SyncProblemDto.disabled => SyncStatus.disabled,
   SyncProblemDto.updateRequired => SyncStatus.updateRequired,
   SyncProblemDto.error => SyncStatus.error,

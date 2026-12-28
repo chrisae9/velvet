@@ -31,6 +31,9 @@ pub enum VelvetError {
     RotationInProgress,
     #[error("Confirm your email to start syncing. Your tasks are safe on this device.")]
     EmailUnconfirmed,
+    /// The account never subscribed, or its subscription ended (`402`).
+    #[error("You need a subscription to sync. Your tasks are safe on this device.")]
+    NotSubscribed,
     /// An account API error: HTTP status, the server's error code and its message.
     #[error("{message}")]
     Account {
@@ -74,6 +77,7 @@ impl VelvetError {
             VelvetError::WrongKey => "wrong_key",
             VelvetError::RotationInProgress => "rotation_in_progress",
             VelvetError::EmailUnconfirmed => "email_unconfirmed",
+            VelvetError::NotSubscribed => "not_subscribed",
             VelvetError::Account { .. } => "account",
             VelvetError::UpdateRequired => "update_required",
             VelvetError::Storage(_) => "storage",

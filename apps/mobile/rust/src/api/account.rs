@@ -312,13 +312,14 @@ pub fn strength(password: String, inputs: Vec<String>) -> StrengthDto {
     velvet_core::strength::check(&password, &inputs).into()
 }
 
-/// What the server holds for the session's account, through the session.
+/// What the server holds for the session's account, through the session;
+/// throws `not_subscribed`.
 pub async fn probe_session(cfg: SessionConfigDto) -> BridgeResult<ServerProbeDto> {
     let c = session_config(cfg)?;
     on_own_thread(move || async move {
         let url = session_url(&c.server, &c.session);
         Ok(velvet_core::sync::probe(&url, c.sync.client_id)
-            .await
+            .await?
             .into())
     })
     .await

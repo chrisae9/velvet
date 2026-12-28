@@ -28,6 +28,10 @@ pub enum SyncProblem {
     RotationInProgress,
     /// This device's own key replacement didn't settle.
     RotationUnfinished,
+    /// The account was never subscribed.
+    SubscriptionRequired,
+    /// The account's subscription ended.
+    SubscriptionLapsed,
     /// The server's operator disabled the account.
     Disabled,
     /// The data is from a newer Velvet.
@@ -37,7 +41,7 @@ pub enum SyncProblem {
 }
 
 /// The answer of [`why_sync_failed`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SyncFailure {
     pub problem: SyncProblem,
@@ -47,6 +51,9 @@ pub struct SyncFailure {
     /// A device whose own pending key has it only has to adopt that key: it
     /// isn't signed out.
     pub account_now: Option<Uuid>,
+    /// What to show instead of the app's own words, when the server has some:
+    /// always with `subscription_required` and `subscription_lapsed`.
+    pub message: Option<String>,
 }
 
 impl From<SyncProblem> for SyncFailure {
@@ -55,6 +62,7 @@ impl From<SyncProblem> for SyncFailure {
             problem,
             restored: false,
             account_now: None,
+            message: None,
         }
     }
 }
@@ -92,7 +100,8 @@ impl VelvetError {
 
 /// Why a sync (or a join or a rejoin) through `session` failed with `failed`.
 /// `client_id`: the account's, as this device has it. The server's refusal of
-/// a sync doesn't say why, so then this asks it about the account.
+/// a sync doesn't say why, nor whether a subscription ended or never began, so
+/// then this asks it about the account.
 pub async fn why_sync_failed<H: Http>(
     engine: &Engine,
     api: &AccountApi<H>,
@@ -100,10 +109,11 @@ pub async fn why_sync_failed<H: Http>(
     client_id: Uuid,
     failed: Failed<'_>,
 ) -> SyncFailure {
-    if failed.kind == "sync_rejected" {
-        return why_rejected(engine, api, session, client_id).await;
+    match failed.kind {
+        "sync_rejected" => why_rejected(engine, api, session, client_id).await,
+        "not_subscribed" => why_not_subscribed(api, session).await,
+        _ => problem_of(failed).into(),
     }
-    problem_of(failed).into()
 }
 
 fn problem_of(failed: Failed<'_>) -> SyncProblem {
@@ -114,9 +124,31 @@ fn problem_of(failed: Failed<'_>) -> SyncProblem {
         ("history_mismatch", _) | (_, Some("choose_join")) => SyncProblem::HistoryMismatch,
         ("email_unconfirmed", _) => SyncProblem::EmailUnconfirmed,
         ("rotation_in_progress", _) => SyncProblem::RotationInProgress,
+        ("not_subscribed", _) => SyncProblem::SubscriptionLapsed,
         ("update_required", _) => SyncProblem::UpdateRequired,
         ("account", Some("account_disabled")) => SyncProblem::Disabled,
         _ => SyncProblem::Error,
+    }
+}
+
+async fn why_not_subscribed<H: Http>(api: &AccountApi<H>, session: &Session) -> SyncFailure {
+    let (sync, message) = match api.me(session).await {
+        Ok(me) => match me.billing {
+            Some(b) => (b.sync, b.sync_message),
+            // It sells nothing: something in front of it answered.
+            None => return SyncProblem::Error.into(),
+        },
+        Err(_) => (String::new(), None),
+    };
+    let problem = match sync.as_str() {
+        // Renewed since the sync was refused: the next one goes through.
+        "on" => return SyncProblem::Error.into(),
+        "never" => SyncProblem::SubscriptionRequired,
+        _ => SyncProblem::SubscriptionLapsed,
+    };
+    SyncFailure {
+        message: message.or_else(|| Some(VelvetError::NotSubscribed.to_string())),
+        ..problem.into()
     }
 }
 
@@ -147,6 +179,7 @@ async fn why_rejected<H: Http>(
             problem: SyncProblem::SignedOut,
             restored: known.unwrap_or(false),
             account_now: Some(me.client_id),
+            message: None,
         };
     }
     // Unverified matters only where the server requires confirmation (on a
@@ -288,6 +321,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn without_a_subscription_the_server_says_what_to_show() {
+        use SyncProblem::*;
+        let billed = |billing: serde_json::Value| {
+            let mut m: serde_json::Value = serde_json::from_str(&me(ID, true).1).unwrap();
+            m["billing"] = billing;
+            (200, m.to_string())
+        };
+        let own = VelvetError::NotSubscribed.to_string();
+        let said = |sync: &str| billed(serde_json::json!({"sync": sync, "sync_message": "Pay."}));
+        for (me, problem, message) in [
+            (said("never"), SubscriptionRequired, Some("Pay.")),
+            (said("read_only"), SubscriptionLapsed, Some("Pay.")),
+            (said("off"), SubscriptionLapsed, Some("Pay.")),
+            // Renewed in between.
+            (billed(serde_json::json!({"sync": "on"})), Error, None),
+            // A server without billing.
+            (me(ID, true), Error, None),
+            // It can't be asked: the core's own words.
+            ((0, String::new()), SubscriptionLapsed, Some(own.as_str())),
+            (
+                refusal(403, "missing_scope"),
+                SubscriptionLapsed,
+                Some(&own),
+            ),
+        ] {
+            let asked_with = format!("{me:?}");
+            let (out, asked) = why(VelvetError::NotSubscribed, me, true).await;
+            assert_eq!(out.problem, problem, "{asked_with}");
+            assert_eq!(out.message.as_deref(), message, "{asked_with}");
+            assert_eq!(asked, ["me"], "{asked_with}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_key_replaced_elsewhere_signs_out_and_says_which_account_it_is() {
         let refused = VelvetError::SyncRejected("no".into());
         let (out, _) = why(refused, me(OTHER, true), false).await;
@@ -297,6 +364,7 @@ mod tests {
                 problem: SyncProblem::SignedOut,
                 restored: false,
                 account_now: Some(OTHER),
+                message: None,
             }
         );
     }

@@ -239,7 +239,8 @@ StrengthDto strength({
   inputs: inputs,
 );
 
-/// What the server holds for the session's account, through the session.
+/// What the server holds for the session's account, through the session;
+/// throws `not_subscribed`.
 Future<ServerProbeDto> probeSession({required SessionConfigDto cfg}) =>
     RustLib.instance.api.crateApiAccountProbeSession(cfg: cfg);
 

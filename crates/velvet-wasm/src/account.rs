@@ -383,12 +383,14 @@ impl VelvetWasm {
     }
 
     /// What the server holds for the session's account, through the session:
-    /// a `ServerProbe` string.
+    /// a `ServerProbe` string; throws `not_subscribed`.
     #[wasm_bindgen(js_name = probeSession)]
     pub async fn probe_session(cfg_json: String) -> Res<String> {
         let c = session_config(&cfg_json)?;
         let url = session_url(&c.server, &c.session);
-        let p = velvet_core::sync::probe(&url, c.sync.client_id).await;
+        let p = velvet_core::sync::probe(&url, c.sync.client_id)
+            .await
+            .map_err(js_err)?;
         match serde_json::to_value(p) {
             Ok(serde_json::Value::String(s)) => Ok(s),
             _ => Err(js_err(VelvetError::Corrupt("bad probe".into()))),

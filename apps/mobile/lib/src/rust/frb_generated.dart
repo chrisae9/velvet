@@ -3561,12 +3561,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SyncFailureDto dco_decode_sync_failure_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return SyncFailureDto(
       problem: dco_decode_sync_problem_dto(arr[0]),
       restored: dco_decode_bool(arr[1]),
       accountNow: dco_decode_opt_String(arr[2]),
+      message: dco_decode_opt_String(arr[3]),
     );
   }
 
@@ -5237,10 +5238,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_problem = sse_decode_sync_problem_dto(deserializer);
     var var_restored = sse_decode_bool(deserializer);
     var var_accountNow = sse_decode_opt_String(deserializer);
+    var var_message = sse_decode_opt_String(deserializer);
     return SyncFailureDto(
       problem: var_problem,
       restored: var_restored,
       accountNow: var_accountNow,
+      message: var_message,
     );
   }
 
@@ -6807,6 +6810,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_sync_problem_dto(self.problem, serializer);
     sse_encode_bool(self.restored, serializer);
     sse_encode_opt_String(self.accountNow, serializer);
+    sse_encode_opt_String(self.message, serializer);
   }
 
   @protected

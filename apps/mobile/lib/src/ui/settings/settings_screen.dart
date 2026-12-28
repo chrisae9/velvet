@@ -664,6 +664,7 @@ class _SyncSectionState extends State<SyncSection> {
           title: syncText(
             status,
             restored: scope.settings.serverRestored ?? false,
+            message: sync.message,
           ),
           subtitle: since,
         ),

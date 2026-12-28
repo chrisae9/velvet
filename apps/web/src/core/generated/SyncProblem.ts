@@ -3,4 +3,4 @@
 /**
  * Why this device isn't syncing.
  */
-export type SyncProblem = "offline" | "signed_out" | "rejected" | "history_mismatch" | "email_unconfirmed" | "rotation_in_progress" | "rotation_unfinished" | "disabled" | "update_required" | "error";
+export type SyncProblem = "offline" | "signed_out" | "rejected" | "history_mismatch" | "email_unconfirmed" | "rotation_in_progress" | "rotation_unfinished" | "subscription_required" | "subscription_lapsed" | "disabled" | "update_required" | "error";

@@ -945,7 +945,7 @@ const JOURNAL_FILE: &str = "sync-journal.jsonl";
 /// [`Engine::upload_to_server`].
 async fn upload_to<S: Storage>(store: &mut Store<S>, cfg: &SyncConfig) -> Result<SyncOutcome> {
     use crate::sync::{ServerProbe, ServerUrl, probe, upload_refusal};
-    match probe(&ServerUrl::parse(&cfg.url)?, cfg.client_id).await {
+    match probe(&ServerUrl::parse(&cfg.url)?, cfg.client_id).await? {
         ServerProbe::NoData => {}
         ServerProbe::HasData if store.began_upload(cfg).await? => {}
         other => return Err(upload_refusal(other)),

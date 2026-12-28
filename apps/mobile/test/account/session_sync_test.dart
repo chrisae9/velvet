@@ -225,6 +225,26 @@ void main() {
       expect((await syncAttempt(r.deps)).status, SyncStatus.disabled);
     });
 
+    test('without a subscription it carries what the server says', () async {
+      final r = await rig();
+      r.engine
+        ..fail('syncSession', err('not_subscribed'))
+        ..answer(
+          'whySyncFailed',
+          const SyncFailureDto(
+            problem: SyncProblemDto.subscriptionLapsed,
+            restored: false,
+            message: 'Sync is paused.',
+          ),
+        );
+      final a = await syncAttempt(r.deps);
+      expect(a.status, SyncStatus.subscriptionLapsed);
+      expect(a.message, 'Sync is paused.');
+      expect(syncText(a.status, message: a.message), 'Sync is paused.');
+      expect(needsAction(a.status), isTrue);
+      expect(r.backend.values['session'], token);
+    });
+
     test('data from a newer Velvet is its own status', () async {
       final r = await rig();
       r.engine.fail('syncSession', err('update_required'));

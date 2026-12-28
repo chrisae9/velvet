@@ -48,6 +48,8 @@ pub enum SyncProblemDto {
     EmailUnconfirmed,
     RotationInProgress,
     RotationUnfinished,
+    SubscriptionRequired,
+    SubscriptionLapsed,
     Disabled,
     UpdateRequired,
     Error,
@@ -64,6 +66,8 @@ impl From<core::problem::SyncProblem> for SyncProblemDto {
             P::EmailUnconfirmed => SyncProblemDto::EmailUnconfirmed,
             P::RotationInProgress => SyncProblemDto::RotationInProgress,
             P::RotationUnfinished => SyncProblemDto::RotationUnfinished,
+            P::SubscriptionRequired => SyncProblemDto::SubscriptionRequired,
+            P::SubscriptionLapsed => SyncProblemDto::SubscriptionLapsed,
             P::Disabled => SyncProblemDto::Disabled,
             P::UpdateRequired => SyncProblemDto::UpdateRequired,
             P::Error => SyncProblemDto::Error,
@@ -73,12 +77,14 @@ impl From<core::problem::SyncProblem> for SyncProblemDto {
 
 /// The core's `SyncFailure`. `restored`: with `SignedOut`, the server was
 /// restored to before this device's key. `account_now`: the account's client
-/// id, when the server said it isn't this device's.
+/// id, when the server said it isn't this device's. `message`: what to show
+/// instead of the app's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncFailureDto {
     pub problem: SyncProblemDto,
     pub restored: bool,
     pub account_now: Option<String>,
+    pub message: Option<String>,
 }
 
 impl From<core::problem::SyncFailure> for SyncFailureDto {
@@ -87,6 +93,7 @@ impl From<core::problem::SyncFailure> for SyncFailureDto {
             problem: f.problem.into(),
             restored: f.restored,
             account_now: f.account_now.map(|id| id.to_string()),
+            message: f.message,
         }
     }
 }

@@ -14,4 +14,9 @@ restored: boolean,
  * A device whose own pending key has it only has to adopt that key: it
  * isn't signed out.
  */
-account_now: string | null, };
+account_now: string | null, 
+/**
+ * What to show instead of the app's own words, when the server has some:
+ * always with `subscription_required` and `subscription_lapsed`.
+ */
+message: string | null, };

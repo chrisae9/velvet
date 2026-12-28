@@ -223,6 +223,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         status: attempt.status,
         lastSyncedMs: attempt.synced ? Date.now() : syncState.lastSyncedMs,
         ...(attempt.restored !== undefined && { restored: attempt.restored }),
+        ...(attempt.message !== undefined && { message: attempt.message }),
       },
       attempt,
     );
@@ -295,6 +296,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     onUnauthorized: () => backgroundSync(),
   });
 
+  // Without a subscription too: it goes on as soon as another device syncs again.
+  const LIVE_IN = new Set<SyncState["status"]>(["idle", "error", "subscription_required", "subscription_lapsed"]);
+
   /** Opens the stream when a page is visible, the device is synced and the server has the channel; closes it otherwise. */
   function reconcileLive() {
     reconcileLiveAsync().catch((e: unknown) => console.error("velvet worker: live channel", e));
@@ -305,7 +309,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     if (syncState.status === "syncing") return;
     const run = ++liveRun;
     let want: { server: string; token: string } | null = null;
-    if ((syncState.status === "idle" || syncState.status === "error") && [...ports.values()].some((p) => p.visible)) {
+    if (LIVE_IN.has(syncState.status) && [...ports.values()].some((p) => p.visible)) {
       const x = await signedSession(settings);
       if (x !== null && (await pushOn(x.server).catch(() => false)) && run === liveRun) want = { server: x.server, token: x.token };
     }
