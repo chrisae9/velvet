@@ -29,6 +29,8 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Default)]
 struct Fake {
     subscriptions: Vec<Value>,
+    /// Paid invoices: amount and time in seconds.
+    invoices: Vec<(i64, i64)>,
     open_pages: Vec<String>,
     calls: Vec<(String, HashMap<String, String>)>,
     /// Answer every call with this status.
@@ -67,6 +69,10 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
     let answer = match call.as_str() {
         "POST customers" => json!({ "id": "cus_1" }),
         "GET subscriptions" => json!({ "data": s.subscriptions }),
+        "GET invoices" => {
+            let invoice = |(paid, at): &(i64, i64)| json!({ "amount_paid": paid, "status_transitions": { "paid_at": at } });
+            json!({ "data": s.invoices.iter().map(invoice).collect::<Vec<_>>() })
+        }
         "GET checkout/sessions" => {
             json!({ "data": s.open_pages.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>() })
         }
@@ -114,6 +120,7 @@ struct Billed {
     server: TestServer,
     stripe: Stripe,
     clock: Arc<ManualClock>,
+    mailer: Arc<MemoryMailer>,
     dir: TempDir,
     api: String,
 }
@@ -131,6 +138,9 @@ fn settings(api: &str) -> impl FnOnce(&mut Config) + use<> {
             price_year: "price_year".into(),
             trial_days: 14,
             free_coupon: Some("free1".into()),
+            refund_days: 14,
+            support_email: "help@example.com".into(),
+            refund_policy_url: Some("https://example.com/refunds".into()),
             api,
         });
     }
@@ -142,14 +152,15 @@ async fn billed() -> Billed {
     let api = format!("http://{addr}");
     let clock = Arc::new(ManualClock::default());
     let dir = TempDir::new().unwrap();
-    let c = clock.clone();
-    let build =
-        move |cfg| VelvetServer::with_mailer(cfg, Arc::new(MemoryMailer::default()), c).unwrap();
+    let mailer = Arc::new(MemoryMailer::default());
+    let (c, m) = (clock.clone(), mailer.clone());
+    let build = move |cfg| VelvetServer::with_mailer(cfg, m, c).unwrap();
     let server = TestServer::start_built(dir.path(), settings(&api), build).await;
     Billed {
         server,
         stripe,
         clock,
+        mailer,
         dir,
         api,
     }
@@ -420,7 +431,9 @@ async fn a_webhook_only_makes_the_server_ask() {
     assert_eq!(
         me,
         json!({ "status": "active", "interval": "month", "free": false, "ends": false,
-                "paid_until": until, "trial_used": false })
+                "paid_until": until, "trial_used": false,
+                "delete_warning": "This also cancels your subscription now.",
+                "refund_policy": "https://example.com/refunds" })
     );
     // Someone else's customer, or no customer at all.
     b.calls();
@@ -591,12 +604,85 @@ async fn nothing_is_deleted_until_stripe_has_cancelled() {
 }
 
 #[tokio::test]
+async fn the_warning_and_the_email_say_the_same_about_refunds() {
+    // Days since the first payment; the warning; the email.
+    for (days, warning, mail) in [
+        (
+            None,
+            "ends your free trial. You won't be charged.",
+            "Your free trial has ended",
+        ),
+        (
+            Some(3),
+            "To get your first payment back, email help@example.com by",
+            "You can still get your first payment back",
+        ),
+        (
+            Some(20),
+            "The time left isn't refunded.",
+            "The 14 days to ask for a refund ended on",
+        ),
+    ] {
+        let b = billed().await;
+        let now = now_ms() / 1000;
+        // The trial's own invoice is of nothing.
+        let mut invoices = vec![(0, now - 40 * 86_400)];
+        invoices.extend(days.map(|d| (299, now - d * 86_400)));
+        b.stripe.lock().unwrap().invoices = invoices;
+        let status = if days.is_some() { "active" } else { "trialing" };
+        let (account, token) = b.subscribed(subscription(status, now_ms())).await;
+        let shown = b.me(&token).await["delete_warning"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(shown.contains(warning), "{shown}");
+
+        let body = json!({ "password": PASSWORD });
+        assert_eq!(
+            call(&b.server, "POST", "delete", Some(&token), body)
+                .await
+                .0,
+            204
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let sent = b.mailer.sent();
+        let sent: Vec<_> = sent
+            .iter()
+            .filter(|m| m.subject.ends_with("is deleted"))
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].to, account.email);
+        assert!(sent[0].body.contains(mail), "{}", sent[0].body);
+        assert!(sent[0].body.contains("https://example.com/refunds"));
+    }
+}
+
+#[tokio::test]
 async fn a_free_account_shows_as_free() {
     let b = billed().await;
     let mut free = subscription("active", now_ms());
     free["discounts"] = json!([{ "source": { "type": "coupon", "coupon": "free1" } }]);
     let (_, token) = b.subscribed(free).await;
-    assert_eq!(b.me(&token).await["free"], true);
+    let me = b.me(&token).await;
+    assert_eq!(
+        (&me["free"], &me["delete_warning"]),
+        (&json!(true), &Value::Null)
+    );
+    // Nothing to say about money, so no email.
+    let body = json!({ "password": PASSWORD });
+    assert_eq!(
+        call(&b.server, "POST", "delete", Some(&token), body)
+            .await
+            .0,
+        204
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !b.mailer
+            .sent()
+            .iter()
+            .any(|m| m.subject.ends_with("is deleted"))
+    );
 }
 
 #[tokio::test]

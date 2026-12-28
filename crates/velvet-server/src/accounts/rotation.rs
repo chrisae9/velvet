@@ -242,13 +242,16 @@ pub(super) async fn abort(State(state): State<Arc<AppState>>, req: Request) -> A
 /// cancelled first; if that fails, nothing is deleted.
 pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let caller = authorize(&state, req).await?;
-    let _billing = crate::billing::end_for_deletion(&state, &caller.account).await?;
+    let ended = crate::billing::end_for_deletion(&state, &caller.account).await?;
     let _writes = lock_account(&state, caller.account.id).await?;
     let fresh = current(&state, &caller).await?;
     let ids = session_ids(&state, fresh.id, caller.session.id, None).await?;
     let notice = Notice::prepare(&state, ids).await;
     purge_and_delete(&state, &fresh).await?;
     notice.send(&state);
+    if let Some((subject, body)) = ended.mail {
+        state.send_mail(fresh.email, subject, body);
+    }
     no_content()
 }
 

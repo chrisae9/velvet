@@ -127,6 +127,7 @@ const BILLING_SCHEMA: &str = "
     ALTER TABLE accounts ADD COLUMN billing_free INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE accounts ADD COLUMN billing_ends INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE accounts ADD COLUMN paid_until_ms INTEGER;
+    ALTER TABLE accounts ADD COLUMN first_paid_ms INTEGER;
     ALTER TABLE accounts ADD COLUMN trial_used INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE accounts ADD COLUMN billing_checked_ms INTEGER;
     CREATE UNIQUE INDEX accounts_stripe_customer ON accounts (stripe_customer);
@@ -176,6 +177,8 @@ pub struct Billing {
     pub ends: bool,
     /// The end of the time that is paid for, or of the trial.
     pub paid_until_ms: Option<i64>,
+    /// When the first payment was made. Never changes once known.
+    pub first_paid_ms: Option<i64>,
     pub trial_used: bool,
     /// When Stripe last answered.
     pub checked_ms: Option<i64>,
@@ -363,9 +366,9 @@ const ACCOUNT: &str = "a.id, a.email, a.email_verified, a.password_hash, a.clien
                        a.key_format, a.disabled, a.created_ms, a.uid, \
                        a.stripe_customer, a.stripe_subscription, a.stripe_status, \
                        a.billing_interval, a.billing_free, a.billing_ends, a.paid_until_ms, \
-                       a.trial_used, a.billing_checked_ms";
+                       a.trial_used, a.billing_checked_ms, a.first_paid_ms";
 /// Columns read by [`account_row`].
-const ACCOUNT_COLS: usize = 18;
+const ACCOUNT_COLS: usize = 19;
 
 /// What [`Db::delete_dead_rows`] deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -412,6 +415,7 @@ fn account_row(r: &Row<'_>, at: usize) -> rusqlite::Result<Account> {
             paid_until_ms: r.get(at + 15)?,
             trial_used: r.get(at + 16)?,
             checked_ms: r.get(at + 17)?,
+            first_paid_ms: r.get(at + 18)?,
         },
     })
 }
@@ -1511,7 +1515,8 @@ impl Db {
             conn.execute(
                 "UPDATE accounts SET stripe_subscription = ?2, stripe_status = ?3,
                      billing_interval = ?4, billing_free = ?5, billing_ends = ?6,
-                     paid_until_ms = ?7, trial_used = ?8, billing_checked_ms = ?9
+                     paid_until_ms = ?7, trial_used = ?8, billing_checked_ms = ?9,
+                     first_paid_ms = ?10
                  WHERE id = ?1",
                 params![
                     id,
@@ -1522,7 +1527,8 @@ impl Db {
                     b.ends,
                     b.paid_until_ms,
                     b.trial_used,
-                    b.checked_ms
+                    b.checked_ms,
+                    b.first_paid_ms
                 ],
             )?;
             Ok(())

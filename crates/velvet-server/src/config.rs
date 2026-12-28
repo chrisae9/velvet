@@ -52,8 +52,8 @@ pub struct Config {
 }
 
 /// The settings for billing. All of `STRIPE_KEY`, `STRIPE_WEBHOOK_SECRET`,
-/// `STRIPE_PRICE_MONTH` and `STRIPE_PRICE_YEAR` turn it on; some of them are
-/// a start-up error. Its `Debug` leaves the key and the secret out.
+/// `STRIPE_PRICE_MONTH`, `STRIPE_PRICE_YEAR` and `SUPPORT_EMAIL` turn it on;
+/// some of them are a start-up error. Its `Debug` leaves the key and the secret out.
 #[derive(Clone)]
 pub struct StripeConfig {
     /// `STRIPE_KEY`: a restricted key.
@@ -68,6 +68,13 @@ pub struct StripeConfig {
     pub trial_days: u32,
     /// `STRIPE_FREE_COUPON`: a subscription with this coupon is a free account.
     pub free_coupon: Option<String>,
+    /// `REFUND_DAYS` [14]: how long after their first payment people can ask
+    /// for it back.
+    pub refund_days: u32,
+    /// `SUPPORT_EMAIL`: where people write to, in the texts about billing.
+    pub support_email: String,
+    /// `REFUND_POLICY_URL`: linked from those texts.
+    pub refund_policy_url: Option<String>,
     /// Stripe's address. No environment variable; tests set their own.
     pub api: String,
 }
@@ -81,6 +88,9 @@ impl std::fmt::Debug for StripeConfig {
             .field("price_year", &self.price_year)
             .field("trial_days", &self.trial_days)
             .field("free_coupon", &self.free_coupon)
+            .field("refund_days", &self.refund_days)
+            .field("support_email", &self.support_email)
+            .field("refund_policy_url", &self.refund_policy_url)
             .field("api", &self.api)
             .finish()
     }
@@ -94,24 +104,29 @@ impl StripeConfig {
             "STRIPE_WEBHOOK_SECRET",
             "STRIPE_PRICE_MONTH",
             "STRIPE_PRICE_YEAR",
+            "SUPPORT_EMAIL",
         ];
-        let [key, webhook_secret, price_month, price_year] = match required.map(get) {
-            [Some(a), Some(b), Some(c), Some(d)] => [a, b, c, d],
-            [None, None, None, None] => return Ok(None),
+        let [key, webhook_secret, price_month, price_year, support_email] = match required.map(get)
+        {
+            [Some(a), Some(b), Some(c), Some(d), Some(e)] => [a, b, c, d, e],
+            [None, None, None, None, None] => return Ok(None),
             _ => return Err(format!("set all of {}, or none", required.join(", "))),
         };
-        let trial_days = match get("STRIPE_TRIAL_DAYS") {
-            None => 14,
+        let days = |k: &str, default: u32| match get(k) {
+            None => Ok(default),
             Some(v) => v
-                .parse()
-                .map_err(|_| "STRIPE_TRIAL_DAYS must be a whole number")?,
+                .parse::<u32>()
+                .map_err(|_| format!("{k} must be a whole number")),
         };
         Ok(Some(StripeConfig {
             key,
             webhook_secret,
             price_month,
             price_year,
-            trial_days,
+            trial_days: days("STRIPE_TRIAL_DAYS", 14)?,
+            refund_days: days("REFUND_DAYS", 14)?,
+            support_email,
+            refund_policy_url: get("REFUND_POLICY_URL"),
             free_coupon: get("STRIPE_FREE_COUPON"),
             api: crate::billing::stripe::API.to_string(),
         }))
@@ -554,11 +569,12 @@ mod tests {
 
     #[test]
     fn billing_needs_all_its_settings() {
-        const ALL: [(&str, &str); 6] = [
+        const ALL: [(&str, &str); 7] = [
             ("STRIPE_KEY", "rk_hunter2"),
             ("STRIPE_WEBHOOK_SECRET", "whsec_hunter2"),
             ("STRIPE_PRICE_MONTH", "price_m"),
             ("STRIPE_PRICE_YEAR", "price_y"),
+            ("SUPPORT_EMAIL", "help@example.com"),
             ("SMTP_URL", "smtp://localhost"),
             ("SMTP_FROM", "velvet@example.com"),
         ];
@@ -567,14 +583,14 @@ mod tests {
         let shown = format!("{cfg:?}");
         assert!(!shown.contains("hunter2"), "{shown}");
         let stripe = cfg.stripe.unwrap();
-        assert_eq!((stripe.trial_days, stripe.free_coupon), (14, None));
-        for i in 0..4 {
+        assert_eq!((stripe.trial_days, stripe.refund_days), (14, 14));
+        for i in 0..5 {
             let mut some = ALL.to_vec();
             some.remove(i);
             let err = from(&some).unwrap_err();
             assert!(err.contains("STRIPE_PRICE_YEAR"), "{err}");
         }
-        assert!(from(&ALL[..4]).unwrap_err().contains("SMTP_URL"));
+        assert!(from(&ALL[..5]).unwrap_err().contains("SMTP_URL"));
         let with = |more| from(&[&ALL[..], &[more]].concat());
         assert!(with(("REQUIRE_EMAIL_CONFIRMATION", "false")).is_err());
         assert!(with(("STRIPE_TRIAL_DAYS", "a week")).is_err());

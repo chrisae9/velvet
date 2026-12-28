@@ -661,8 +661,8 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
         "client_id": a.client_id,
         "key_format": a.key_format,
     });
-    if state.billing.is_some() {
-        me["billing"] = billing::shown(&a.billing);
+    if let Some(shown) = billing::shown(&state, &a.billing) {
+        me["billing"] = shown;
     }
     json(StatusCode::OK, me)
 }

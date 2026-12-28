@@ -206,7 +206,7 @@ async fn delete(
         ));
     }
     // The running server could still start a checkout: its locks are its own.
-    let _billing = billing::end_for_deletion(state, &account)
+    let ended = billing::end_for_deletion(state, &account)
         .await
         .map_err(|e| format!("{} wasn't deleted. {}", account.email, e.message()))?;
     // The running server's `sync_writes` locks are in its own process and
@@ -230,7 +230,17 @@ async fn delete(
             account.email
         )
     })?;
-    say(out, format!("Deleted {} and its tasks.", account.email))
+    say(out, format!("Deleted {} and its tasks.", account.email))?;
+    // Sent here: this process ends before a background send would.
+    if let (Some((subject, body)), Some(mailer)) = (ended.mail, &state.mailer) {
+        let sent = mailer.send(&account.email, subject, &body).await;
+        let done = match sent {
+            Ok(()) => "Cancelled its subscription and sent an email about it.",
+            Err(_) => "Cancelled its subscription. The email about it couldn't be sent.",
+        };
+        say(out, done.to_string())?;
+    }
+    Ok(())
 }
 
 async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {

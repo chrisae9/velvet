@@ -10,6 +10,7 @@
 //! reached, the last answer stays.
 
 pub(crate) mod stripe;
+mod text;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -177,6 +178,19 @@ async fn subscriptions(service: &Service, customer: &str) -> Result<Value, Strip
     service.client.get("subscriptions", &query).await
 }
 
+/// When the customer first paid anything. The refund window starts then.
+async fn first_payment(service: &Service, customer: &str) -> Result<Option<i64>, StripeError> {
+    let query = [("customer", customer), ("status", "paid"), ("limit", "100")];
+    let list = service.client.get("invoices", &query).await?;
+    let invoices = list["data"].as_array().map_or(&[][..], Vec::as_slice);
+    // A trial has an invoice too, of nothing.
+    let paid = invoices
+        .iter()
+        .filter(|i| i["amount_paid"].as_i64().is_some_and(|n| n > 0));
+    let at = paid.filter_map(|i| i["status_transitions"]["paid_at"].as_i64());
+    Ok(at.min().map(|s| s * 1000))
+}
+
 /// Asks Stripe about `account`'s customer and stores the answer. Call it
 /// holding the account's lock.
 async fn ask(state: &AppState, service: &Service, account: Account) -> Result<Account, Failed> {
@@ -185,12 +199,16 @@ async fn ask(state: &AppState, service: &Service, account: Account) -> Result<Ac
     };
     let list = subscriptions(service, &customer).await?;
     let old = &account.billing;
-    let billing = read(
+    let mut billing = read(
         &list,
         old,
         service.cfg.free_coupon.as_deref(),
         state.now_ms(),
     );
+    let pays = !matches!(billing.status.as_deref(), None | Some("trialing"));
+    if pays && !billing.free && billing.first_paid_ms.is_none() {
+        billing.first_paid_ms = first_payment(service, &customer).await?;
+    }
     if billing.status != old.status {
         info!(
             account = account.id,
@@ -277,23 +295,38 @@ async fn close_pages(service: &Service, customer: &str) -> Result<(), StripeErro
     Ok(())
 }
 
+/// What [`end_for_deletion`] leaves to do.
+#[derive(Default)]
+pub(crate) struct Ended {
+    /// Subject and body of the email to send once the account is gone.
+    pub(crate) mail: Option<(&'static str, String)>,
+    _guard: Vec<OwnedRwLockWriteGuard<()>>,
+}
+
 /// Ends everything the account pays for, before it is deleted: closes its open
 /// checkout pages and cancels its subscriptions at once, free ones too. Without
 /// Stripe's word that none is left it fails, and nothing may be deleted. Keep
-/// the guard until the account is gone: no checkout starts meanwhile.
+/// what it returns until the account is gone: no checkout starts meanwhile.
 pub(crate) async fn end_for_deletion(
     state: &AppState,
     account: &Account,
-) -> Result<Vec<OwnedRwLockWriteGuard<()>>, ApiError> {
+) -> Result<Ended, ApiError> {
     let Some(service) = &state.billing else {
-        return Ok(Vec::new());
+        return Ok(Ended::default());
     };
     let Some((guard, account)) = lock(state, service, account).await? else {
-        return Ok(Vec::new());
+        return Ok(Ended::default());
     };
     let Some(customer) = account.billing.customer.clone() else {
-        return Ok(guard);
+        return Ok(Ended {
+            mail: None,
+            _guard: guard,
+        });
     };
+    // What the email says is about the subscription as it was.
+    let account = ask(state, service, account).await?;
+    let mail = text::deletion(&service.cfg, &account.billing, state.now_ms())
+        .map(|what| text::deleted_mail(&service.cfg, what));
     cancel_all(service, &customer).await.map_err(Failed::from)?;
     let id = account.id;
     let billing = ask(state, service, account).await?.billing;
@@ -307,7 +340,10 @@ pub(crate) async fn end_for_deletion(
             "billing_unavailable",
         ));
     }
-    Ok(guard)
+    Ok(Ended {
+        mail,
+        _guard: guard,
+    })
 }
 
 async fn cancel_all(service: &Service, customer: &str) -> Result<(), StripeError> {
@@ -332,16 +368,21 @@ async fn cancel_all(service: &Service, customer: &str) -> Result<(), StripeError
     Ok(())
 }
 
-/// `billing` in the account API's `me`.
-pub(crate) fn shown(b: &Billing) -> Value {
-    json!({
+/// `billing` in the account API's `me`; `None` with billing off.
+pub(crate) fn shown(state: &AppState, b: &Billing) -> Option<Value> {
+    let cfg = &state.billing.as_ref()?.cfg;
+    let warning =
+        text::deletion(cfg, b, state.now_ms()).map(|what| text::delete_warning(cfg, what));
+    Some(json!({
         "status": b.status.as_deref().unwrap_or("none"),
         "interval": b.interval,
         "free": b.free,
         "ends": b.ends,
         "paid_until": b.paid_until_ms,
         "trial_used": b.trial_used,
-    })
+        "delete_warning": warning,
+        "refund_policy": cfg.refund_policy_url,
+    }))
 }
 
 #[derive(Deserialize)]
