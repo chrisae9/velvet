@@ -451,7 +451,7 @@ jobs:
           test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/v1/client/snapshot)" = 404
           # The operator CLI runs in the container: no accounts yet.
           accounts="$(docker exec velvet-server /usr/local/bin/velvet-server admin list)"
-          test "$accounts" = 'EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC'
+          test "$accounts" = 'EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC  ACCOUNT ID'
           # It started, as the unprivileged user.
           docker logs velvet-server 2>&1 | grep -q 'velvet-server listening'
           test "$(docker inspect -f '{{.Config.User}}' velvet-server:ci)" = nonroot
