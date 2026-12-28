@@ -431,8 +431,9 @@ pub(crate) async fn shown(state: &AppState, account: &Account) -> Result<Option<
     })))
 }
 
-/// The longest consent text kept, in bytes.
-const MAX_CONSENT: usize = 2000;
+/// The longest consent text, in characters: what a metadata value in Stripe
+/// holds.
+const MAX_CONSENT: usize = 500;
 
 #[derive(Deserialize)]
 struct CheckoutBody {
@@ -655,7 +656,9 @@ async fn link_customer(
 
 /// `POST billing/checkout {interval, consent, code?}` -> `{url}`, from a device: Stripe's page
 /// for a new subscription, with a free trial if the account never had one.
-/// `409 already_subscribed` while one is running. Records the consent.
+/// `409 already_subscribed` while one is running. The consent goes into
+/// the subscription's metadata in Stripe, as proof that outlives the account;
+/// Velvet keeps no copy.
 /// With `code`, from a free link, it is free for good and asks for no card; `404
 /// code_invalid` if the code can't be used.
 pub(crate) async fn checkout(
@@ -670,7 +673,7 @@ pub(crate) async fn checkout(
         consent,
         code,
     } = read_json(body).await?;
-    if consent.trim().is_empty() || consent.len() > MAX_CONSENT {
+    if consent.trim().is_empty() || consent.chars().count() > MAX_CONSENT {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
     }
     let promotion = match &code {
@@ -691,11 +694,7 @@ pub(crate) async fn checkout(
     if account.billing.status.as_deref().is_some_and(is_running) {
         return Err(ApiError::new(StatusCode::CONFLICT, "already_subscribed"));
     }
-    let now = state.now_ms();
-    state
-        .db
-        .add_billing_notice(account.id, "consent", now, None, consent, now)
-        .await?;
+    let agreed_at = text::iso_time(state.now_ms());
     let web = &state.cfg.web_url;
     let (done, cancelled) = (
         format!("{web}/#/billing/done"),
@@ -713,6 +712,8 @@ pub(crate) async fn checkout(
         ("line_items[0][quantity]", "1"),
         ("success_url", &done),
         ("cancel_url", &cancelled),
+        ("subscription_data[metadata][velvet_consent]", &consent),
+        ("subscription_data[metadata][velvet_consent_at]", &agreed_at),
     ];
     if let Some(promotion) = &promotion {
         // No money moves, so it needs no card and no Managed Payments.

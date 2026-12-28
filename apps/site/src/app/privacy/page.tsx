@@ -124,7 +124,7 @@ export default function Privacy() {
           <strong>A push address that isn&apos;t renewed:</strong> removed after 30 days.
         </li>
         <li>
-          <strong>Payment records:</strong> Stripe keeps these as the law requires.
+          <strong>Payment records, and what you agreed to when you subscribed:</strong> Stripe keeps these as the law requires.
         </li>
       </ul>
 

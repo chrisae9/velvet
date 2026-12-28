@@ -183,6 +183,13 @@ pub(crate) fn iso_day(ms: i64) -> String {
         .to_string()
 }
 
+/// `2027-01-11T09:30:00Z`.
+pub(crate) fn iso_time(ms: i64) -> String {
+    DateTime::<Utc>::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
 /// `January 11, 2027`, in UTC.
 fn date(ms: i64) -> String {
     DateTime::<Utc>::from_timestamp_millis(ms)

@@ -131,8 +131,8 @@ const BILLING_SCHEMA: &str = "
     ALTER TABLE accounts ADD COLUMN trial_used INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE accounts ADD COLUMN billing_checked_ms INTEGER;
     ALTER TABLE accounts ADD COLUMN data_deleted_ms INTEGER;
-    -- What people were told and what they agreed to, word for word. `for_ms` is
-    -- the paid date a notice is about, or when a consent was given.
+    -- What people were told, word for word. `for_ms` is the paid date a notice
+    -- is about.
     CREATE TABLE billing_notices (
         id         INTEGER PRIMARY KEY,
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
@@ -658,7 +658,7 @@ impl Db {
             )?;
             tx.execute(
                 "UPDATE billing_notices SET kind = kind || ' before ' || ?1
-                 WHERE kind != 'consent' AND kind NOT LIKE '% before %'",
+                 WHERE kind NOT LIKE '% before %'",
                 [now_ms],
             )?;
             tx.execute("UPDATE accounts SET data_deleted_ms = NULL", [])?;
@@ -1646,7 +1646,7 @@ impl Db {
         .await
     }
 
-    /// Records a notice or a consent; the first one of a kind and time stays.
+    /// Records a notice; the first one of a kind and paid date stays.
     pub async fn add_billing_notice(
         &self,
         account_id: i64,
@@ -1667,7 +1667,7 @@ impl Db {
         .await
     }
 
-    /// The account's notices and consents as (kind, text), oldest first.
+    /// The account's notices as (kind, text), oldest first.
     pub async fn billing_notices(&self, account_id: i64) -> Result<Vec<(String, String)>> {
         self.run(move |conn| {
             let mut stmt = conn.prepare(
