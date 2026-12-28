@@ -1,0 +1,90 @@
+// All that the app says about the subscription, in one place. The server has the rest (`billing/text.rs`): why sync is
+// paused, and what deleting the account means. Prices and numbers of days come from the server.
+import type { Billing } from "../core/generated/Billing";
+import type { Plan } from "../core/generated/Plan";
+import type { Price } from "../core/generated/Price";
+
+export type Interval = "month" | "year";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Dates at least this far away say their year. */
+const FAR_MS = 180 * DAY_MS;
+
+export const HEADING = "Sync your tasks across devices";
+export const ENCRYPTED = "End-to-end encrypted.";
+export const FREE = "Free. No card needed.";
+/** Stripe adds tax to the prices, and shows it before the person pays. */
+export const TAX = "Plus tax, if any.";
+export const WHERE = "Where do you live?";
+export const ELSEWHERE = "Somewhere else";
+export const NOT_THERE = "Sync isn't available in your country yet.";
+
+export const priceText = (p: Price) => {
+  const format = new Intl.NumberFormat("en-US", { style: "currency", currency: p.currency.toUpperCase() });
+  return format.format(p.amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+};
+
+export const dayText = (ms: number, now: number) =>
+  new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", ...(ms - now >= FAR_MS && { year: "numeric" }) }).format(ms);
+
+export const countryName = (code: string) => new Intl.DisplayNames("en", { type: "region" }).of(code) ?? code;
+
+export function choiceText(plan: Plan, interval: Interval): string {
+  const price = `${priceText(plan[interval])} a ${interval}`;
+  if (interval === "month" || plan.month.currency !== plan.year.currency) return price;
+  const saved = Math.floor(100 * (1 - plan.year.amount / (12 * plan.month.amount)));
+  return saved > 0 ? `${price} (save ${saved}%)` : price;
+}
+
+/** What the person is about to order: `terms` in bold, `more` below it, and the sentence they tick. */
+export type Offer = { terms: string; more: string[]; agree: string; button: string };
+
+export function offerText(plan: Plan, interval: Interval, kind: "trial" | "paid" | "free", now: number): Offer {
+  if (kind === "free") return { terms: FREE, more: [], agree: "Start now. I agree to the ", button: "Continue" };
+  const price = priceText(plan[interval]);
+  if (kind === "paid")
+    return {
+      terms: `${price} today, and every ${interval} until you cancel.`,
+      more: [TAX, "Cancel any time in Settings."],
+      agree: `Start now. I agree to pay ${price} a ${interval} until I cancel, and to the `,
+      button: "Continue to payment",
+    };
+  const end = new Date(now);
+  end.setDate(end.getDate() + plan.trial_days);
+  const day = dayText(end.getTime(), now);
+  return {
+    terms: `Free for ${plan.trial_days} days. Then ${price} on ${day}, and every ${interval} until you cancel.`,
+    more: [TAX, `Cancel in Settings before ${day} and you pay nothing.`, `First payment refunded if you ask within ${plan.refund_days} days.`],
+    agree: `Start now. I agree to pay ${price} a ${interval} after the trial until I cancel, and to the `,
+    button: "Continue to payment",
+  };
+}
+
+/** What the person agreed to, as they read it; the server keeps it with the subscription. */
+export const consentText = (o: Offer) => [o.terms, ...o.more, `${o.agree}terms and refund policy.`].join(" ");
+
+/** The subscription in a sentence, and what can be done about it. */
+export type Status = { text: string; bad?: boolean; action: "cancel" | "resume" | "card" | "renew" | "subscribe" | null };
+
+export const ACTION = { cancel: "Cancel subscription", resume: "Resume", card: "Update card", renew: "Renew", subscribe: "Subscribe" } as const;
+
+const RUNNING = ["trialing", "active", "past_due", "unpaid", "paused"];
+/** Whether Stripe has a subscription running for it, paid or not: it can't order another. */
+export const isRunning = (b: Billing) => RUNNING.includes(b.status);
+
+export function statusText(b: Billing, plan: Plan | null, now: number): Status {
+  const interval: Interval = b.interval === "year" ? "year" : "month";
+  const price = plan === null ? null : priceText(plan[interval]);
+  const day = b.paid_until === null ? null : dayText(b.paid_until, now);
+  if (isRunning(b)) {
+    if (b.free && !b.ends) return { text: "Free account.", action: null };
+    if (b.status !== "trialing" && b.status !== "active") return { text: "Payment failed. Update your card to keep syncing.", bad: true, action: "card" };
+    if (day === null) return { text: "Subscribed.", action: "cancel" };
+    if (b.ends) return { text: `Cancelled. Sync works until ${day}.`, action: "resume" };
+    if (b.status === "trialing") return { text: `Trial ends ${day}.${price === null ? "" : ` Then ${price} a ${interval}.`}`, action: "cancel" };
+    return { text: `Renews ${day}${price === null ? "" : ` for ${price}`}.`, action: "cancel" };
+  }
+  if (b.sync === "on" && day !== null) return { text: b.paid_until! > now ? `Cancelled. Sync works until ${day}.` : "Your subscription has ended.", action: "renew" };
+  if (b.sync === "never") return { text: b.sync_message ?? "No subscription.", action: "subscribe" };
+  return { text: b.sync_message ?? "Your subscription has ended.", bad: true, action: "renew" };
+}

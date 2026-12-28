@@ -24,6 +24,8 @@ import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { BUSY_TEXT, EngineError, type JoinMode, type RequestBody, type ServerInfo, type SignInStep } from "../engine/rpc";
 import { changesReport } from "../engine/signin";
 import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
+import { openBilling } from "../app/hashRoute";
+import { ACTION } from "../billing/text";
 import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
 import { Icon } from "../app/Icon";
@@ -115,6 +117,8 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
   const [step, setStep] = useState<Waiting | { step: "unconfirmed" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The account has no subscription; this site has the page for it when it is this site's server.
+  const [unsubscribed, setUnsubscribed] = useState(false);
   const [forgot, setForgot] = useState<"idle" | "sending" | "sent">("idle");
   // Bumped by every op and by Back: an answer for an older one is dropped.
   const generation = useRef(0);
@@ -194,6 +198,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     const at = step;
     setBusy(true);
     setError(null);
+    setUnsubscribed(false);
     try {
       const next = await engine.call<SignInStep>(body);
       if (mine !== generation.current) {
@@ -210,6 +215,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
       setError(signInErrorText(e));
       // A mistyped or wrong key keeps the key step (and its session); any other failure ended the sign-in.
       const kind = e instanceof EngineError ? e.kind : null;
+      setUnsubscribed(kind === "not_subscribed" && server === ownSyncUrl(location.origin));
       const stays = at?.step === "key" && (kind === "invalid_input" || kind === "wrong_key");
       if (!stays && at !== null) {
         active.current = false;
@@ -247,7 +253,20 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
   };
 
   const status = (text: string) => busy && <BusyStatus text={text} />;
-  const errorLine = error && <Alert severity="error">{error}</Alert>;
+  const errorLine = error && (
+    <Alert
+      severity="error"
+      action={
+        unsubscribed && (
+          <Button color="inherit" size="small" onClick={openBilling}>
+            {ACTION.subscribe}
+          </Button>
+        )
+      }
+    >
+      {error}
+    </Alert>
+  );
   // Back stays on while a form's op runs (a hung sign-in can be left), but not while a step's does: cancelling a join
   // midway can leave the server's tasks changed with this device not signed in, and a retried Merge would add them again.
   const buttons = (primary: React.ReactNode, backLabel = "Back") => (

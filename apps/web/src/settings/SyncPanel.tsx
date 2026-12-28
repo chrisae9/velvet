@@ -6,6 +6,8 @@ import { CHOICES, REJOIN, SignInFlow, type SignInStart } from "../account/SignIn
 import { AccountDialog, removeDataMessage, ResendEmail } from "../account/AccountDialog";
 import { CancelRotation } from "../account/KeyPanel";
 import { syncNeedsAction, syncText, useNow } from "../app/SyncStatus";
+import { openBilling } from "../app/hashRoute";
+import { ACTION } from "../billing/text";
 import { ownSyncUrl } from "../lib/server";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { passwordErrorText } from "../account/PasswordPrompt";
@@ -121,6 +123,15 @@ function Offer({ state, account }: { state: SyncState; account: AccountState }) 
     case "rotation_in_progress":
     case "rotation_unfinished":
       return <CancelRotation />;
+    case "subscription_required":
+    case "subscription_lapsed":
+      return (
+        <Box>
+          <Button variant="contained" onClick={openBilling}>
+            {ACTION[state.status === "subscription_required" ? "subscribe" : "renew"]}
+          </Button>
+        </Box>
+      );
     default:
       return null;
   }

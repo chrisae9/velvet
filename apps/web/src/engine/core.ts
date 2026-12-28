@@ -373,6 +373,28 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     }
   }
 
+  // The billing page's own sign-in, on a device that isn't signed in. Kept only here.
+  let billingSession: { server: string; token: string } | null = null;
+
+  /** Runs `f` as this device's session, else as the billing page's; null when there is neither. */
+  async function withBilling<T>(f: (server: string, token: string) => Promise<T>): Promise<T | null> {
+    if ((await get("session")) !== null) return withSession((x) => f(x.server, x.token));
+    const x = billingSession;
+    if (x === null) return null;
+    try {
+      return await f(x.server, x.token);
+    } catch (e) {
+      if (toErrorBody(e).kind === "signed_out" && billingSession === x) billingSession = null;
+      throw e;
+    }
+  }
+
+  async function leaveBilling() {
+    const x = billingSession;
+    billingSession = null;
+    if (x !== null) await VelvetWasm.logout(x.server, x.token).catch((e: unknown) => console.error("velvet worker: couldn't revoke the session", toErrorBody(e).kind));
+  }
+
   /** A sign-in op; a sign-in that ends stored makes this device synced. */
   async function signInOp(f: () => Promise<SignInStep>): Promise<SignInStep> {
     const step = await exclusive(f);
@@ -665,6 +687,29 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       }
       case "me":
         return withSession((x) => me(x.server, x.token));
+      case "billingPlan": {
+        const [server, session] = await Promise.all([get("server"), get("session")]);
+        const from = server !== null && session !== null ? server : ownSyncUrl(self.location.origin);
+        return JSON.parse(await VelvetWasm.billingPlan(from)) as unknown;
+      }
+      case "billingLogin": {
+        const server = ownSyncUrl(self.location.origin);
+        const { token } = JSON.parse(await VelvetWasm.login(server, req.email.trim(), req.password, "Billing page")) as { token: string };
+        await leaveBilling();
+        billingSession = { server, token };
+        return null;
+      }
+      case "billingLeave":
+        await leaveBilling();
+        return null;
+      case "billingMe":
+        return withBilling(me);
+      case "billingOpen": {
+        const url = await withBilling((server, token) => ("order" in req ? VelvetWasm.billingCheckout(server, token, J(req.order)) : VelvetWasm.billingPortal(server, token, req.manage ?? undefined)));
+        // The page goes there next; it asks for the password again when it comes back.
+        if (url !== null) await leaveBilling();
+        return url;
+      }
       case "sessions":
         return withSession(async (x) => JSON.parse(await VelvetWasm.sessions(x.server, x.token)) as unknown);
       case "revokeSession": {

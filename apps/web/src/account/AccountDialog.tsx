@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Typography } from "@mui/material";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { type AccountState, EngineError, type Me, type ServerInfo } from "../engine/rpc";
 import { ExportButton } from "../settings/ImportExport";
+import { SubscriptionStatus, usePlan } from "../billing/Subscription";
+import type { Billing } from "../core/generated/Billing";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { ChangePassword, TASKWARRIOR_SIGNED_OUT_BY_PASSWORD, passwordChangedText } from "./ChangePassword";
 import { DevicesPanel } from "./DevicesPanel";
@@ -51,6 +53,16 @@ export function ResendEmail({ email, label = "Resend the email" }: { email: stri
       )}
       {error && <Alert severity="error">{error}</Alert>}
     </Box>
+  );
+}
+
+function SubscriptionSection({ billing }: { billing: Billing }) {
+  const { plan, failed } = usePlan();
+  if (plan === null && failed === null) return null;
+  return (
+    <Section title="Subscription">
+      <SubscriptionStatus billing={billing} plan={plan} />
+    </Section>
   );
 }
 
@@ -128,6 +140,23 @@ function AccountContent({ onClose }: { onClose(): void }) {
       stale = true;
     };
   }, [engine, accountVersion]);
+
+  // What deleting the account means for the subscription, as it is now.
+  const deleting = confirm === "delete";
+  useEffect(() => {
+    if (!engine || !deleting) return;
+    let stale = false;
+    engine.call<Me>({ op: "me" }).then(
+      (m) => {
+        if (!stale) setMe(m);
+      },
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [engine, deleting]);
+  const billing = me !== null && me !== "unconfirmed" ? me.billing : undefined;
 
   // Signed out while open (here or by the server): nothing here works any more.
   const signedOut = syncState.status === "signed_out" || syncState.status === "local";
@@ -208,6 +237,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
             </Button>
           </Box>
         </Section>
+        {billing !== undefined && <SubscriptionSection billing={billing} />}
         <Section title="Set up another device">
           <PairPanel key={pairKey} onHidden={refreshDevices} disabled={unconfirmed} />
         </Section>
@@ -276,6 +306,16 @@ function AccountContent({ onClose }: { onClose(): void }) {
         onSubmit={deleteAccount}
         onClose={() => setConfirm(null)}
       >
+        {billing?.delete_warning && (
+          <Alert severity="warning">
+            {billing.delete_warning}{" "}
+            {billing.refund_policy && (
+              <Link href={billing.refund_policy} target="_blank" rel="noopener">
+                Refund policy
+              </Link>
+            )}
+          </Alert>
+        )}
         <Box>
           <ExportButton />
         </Box>

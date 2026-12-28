@@ -130,6 +130,9 @@ test("signing in to an account without a subscription says so before it asks for
     await other.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
     await other.getByRole("button", { name: "Sign in" }).click();
     await expect(other.getByText("You need a subscription to sync. Your tasks are safe on this device.")).toBeVisible();
+    await other.route("**/account/api/billing/plan", (r) => r.fulfill({ status: 502, json: { error: "billing_unavailable" } }));
+    await other.getByRole("button", { name: "Subscribe" }).click();
+    await expect(other.getByText("Couldn't reach Stripe. Try again in a moment.")).toBeVisible();
   } finally {
     await other.context().close();
   }

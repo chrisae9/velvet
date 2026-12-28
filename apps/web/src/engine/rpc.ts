@@ -9,6 +9,7 @@ import type { JoinCheck } from "../core/generated/JoinCheck";
 import type { JoinMode } from "../core/generated/JoinMode";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import type { Me } from "../core/generated/Me";
+import type { Order } from "../core/generated/Order";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { SessionInfo } from "../core/generated/SessionInfo";
 import type { Strength } from "../core/generated/Strength";
@@ -138,6 +139,19 @@ export type Request = { id: number } & (
   | { op: "signOut"; removeData: boolean }
   | { op: "strength"; password: string; email: string }
   | { op: "me" }
+  /** What this site's server sells, or the server this device is signed in to (resolves to a `Plan`). */
+  | { op: "billingPlan" }
+  /**
+   * Signs in for the billing page alone, on a device that isn't signed in. Nothing is stored: `billingLeave`, or an
+   * address from `billingOpen`, ends it.
+   */
+  | { op: "billingLogin"; email: string; password: string }
+  | { op: "billingLeave" }
+  /** The account the billing page is for (resolves to a `Me`, or null when nobody is signed in). */
+  | { op: "billingMe" }
+  /** The address of Stripe's page: to pay for `order`, or to manage the subscription. */
+  | { op: "billingOpen"; order: Order }
+  | { op: "billingOpen"; manage: "cancel" | "card" | null }
   | { op: "sessions" }
   /** `sessionId`: a `SessionInfo` id (`id` is the request's own). */
   | { op: "revokeSession"; sessionId: number }

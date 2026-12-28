@@ -12,4 +12,28 @@ sync: string,
 /**
  * What to tell the person while sync isn't `on`, in the server's words.
  */
-sync_message: string | null, };
+sync_message: string | null, 
+/**
+ * `none`, or the subscription's status in Stripe.
+ */
+status: string, 
+/**
+ * What it renews by: `month` or `year`.
+ */
+interval: string | null, free: boolean, 
+/**
+ * It was cancelled and ends at `paid_until`.
+ */
+ends: boolean, 
+/**
+ * In milliseconds.
+ */
+paid_until: number | null, trial_used: boolean, 
+/**
+ * What to say before the account is deleted.
+ */
+delete_warning: string | null, 
+/**
+ * The refund policy's address.
+ */
+refund_policy: string | null, };
