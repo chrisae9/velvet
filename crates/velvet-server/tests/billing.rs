@@ -370,6 +370,7 @@ async fn checkout_makes_one_customer_and_one_open_page() {
         ("cancel_url", "http://web.test/#/billing/cancelled"),
         ("payment_method_collection", "always"),
         ("subscription_data[trial_period_days]", "14"),
+        ("subscription_data[metadata][velvet_consent]", "I agree."),
         (
             "subscription_data[trial_settings][end_behavior][missing_payment_method]",
             "cancel",
@@ -465,7 +466,7 @@ async fn who_may_open_the_pages() {
     for body in [
         json!({ "interval": "month" }),
         json!({ "interval": "month", "consent": " " }),
-        json!({ "interval": "month", "consent": "a".repeat(2001) }),
+        json!({ "interval": "month", "consent": "é".repeat(501) }),
     ] {
         assert_eq!(
             call(&b.server, "POST", "billing/checkout", Some(&token), body)
@@ -978,10 +979,10 @@ async fn after_the_end_come_the_stages_and_their_emails() {
     let all = [PAUSED, STOPS_SOON, STOPPED, DELETED_SOON, DELETED];
     assert_eq!(l.subjects(), all);
 
-    // Each is on record as it was sent, after the consent.
+    // Each is on record as it was sent.
     let kept = l.b.server.db.billing_notices(l.account.id).await.unwrap();
-    assert_eq!(kept[0], ("consent".into(), "I agree.".into()));
-    for ((_, text), mail) in kept[1..]
+    assert_eq!(kept.len(), 5);
+    for ((_, text), mail) in kept
         .iter()
         .zip(l.b.mailer.sent().iter().rev().take(5).rev())
     {
@@ -1481,7 +1482,7 @@ async fn after_billing_was_off_a_deletion_needs_a_new_email() {
     // The record of the first email stays.
     let kinds = l.b.server.db.billing_notices(l.account.id).await.unwrap();
     let of = |k: &str| kinds.iter().filter(|(kind, _)| kind.starts_with(k)).count();
-    assert_eq!((of("delete_soon"), of("consent")), (2, 1));
+    assert_eq!(of("delete_soon"), 2);
 }
 
 #[tokio::test]
