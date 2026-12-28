@@ -11,7 +11,8 @@
 //! - `POST`/`DELETE <prefix>/push/register`: add or remove the calling
 //!   session's push registration;
 //! - `GET <prefix>/push/events`: a server-sent events stream that says
-//!   `sync` when another session uploads (`events`).
+//!   `sync` when another session uploads (`events`);
+//! - `POST <prefix>/billing/webhook`, with billing on (`billing`).
 //!
 //! `/healthz` is served at the root, outside the prefix.
 //!
@@ -19,6 +20,7 @@
 
 pub mod accounts;
 pub mod admin;
+mod billing;
 pub mod mail;
 pub mod sync;
 
@@ -54,7 +56,7 @@ use sync::storage::SyncStorage;
 /// one request each.
 const SNAPSHOT_VERSIONS: u32 = 25;
 
-pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN, Limits, SignupMode};
+pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN, Limits, SignupMode, StripeConfig};
 pub use push::PUSH_BODY;
 pub use push_store::Registration;
 
@@ -171,6 +173,8 @@ pub(crate) struct AppState {
     pub(crate) clock: Arc<dyn Clock>,
     /// Sends email; `None` without SMTP settings.
     pub(crate) mailer: Option<Arc<dyn mail::Mailer>>,
+    /// Billing; `None` without its settings.
+    pub(crate) billing: Option<billing::Service>,
     /// Accounts, sessions and the rest of `velvet-server.sqlite3`.
     pub(crate) db: accounts::db::Db,
     pub(crate) store: push_store::Store,
@@ -310,6 +314,7 @@ impl VelvetServer {
         let pusher = push::Pusher::new(store.clone(), &cfg, vapid.clone())
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
         let events = events::Hub::new(&cfg.limits);
+        let billing = cfg.stripe.as_ref().map(billing::Service::new).transpose()?;
         let dummy_hash = accounts::secret::dummy_hash(&cfg.limits);
         let hash_permits = Arc::new(tokio::sync::Semaphore::new(
             cfg.limits.hash_concurrency as usize,
@@ -324,6 +329,7 @@ impl VelvetServer {
                 cfg,
                 clock,
                 mailer,
+                billing,
                 dummy_hash,
                 limiter: ratelimit::RateLimiter::new(),
                 sync_writes: locks::ClientLocks::default(),
@@ -391,8 +397,15 @@ impl VelvetServer {
                 post(register::register).delete(register::unregister),
             )
             .route("/push/events", get(events::events))
-            .nest("/account/api", accounts::api::router())
+            .nest(
+                "/account/api",
+                accounts::api::router(self.state.billing.is_some()),
+            )
             .merge(sync);
+        let under_prefix = match self.state.billing {
+            Some(_) => under_prefix.route("/billing/webhook", post(billing::webhook)),
+            None => under_prefix,
+        };
         let index = get(index).layer(middleware::map_response(sync::api::no_store));
         let app = if prefix.is_empty() {
             Router::new().route("/", index).merge(under_prefix)
@@ -425,7 +438,8 @@ impl VelvetServer {
     /// unconfirmed that long (freeing the address), with the data of a
     /// rotation it left pending. An unconfirmed account that has sync data
     /// (it synced before confirmation was turned on) is kept: the sweeper
-    /// never deletes tasks.
+    /// never deletes tasks. With billing on, asks Stripe about each account
+    /// once a day.
     pub async fn sweep(&self) {
         let state = &self.state;
         let before = now_ms() - push::ttl_ms(state.cfg.registration_ttl);
@@ -464,6 +478,7 @@ impl VelvetServer {
             Err(e) => warn!(error = %e, "removing expired sessions and links failed"),
         }
         self.retry_purges().await;
+        billing::sweep(state).await;
         if !state.confirmation_on() {
             return;
         }

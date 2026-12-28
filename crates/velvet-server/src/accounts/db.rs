@@ -22,9 +22,12 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email, normalize_new_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
-/// The whole schema. `accounts.uid` is a random UUID that stays the same across
+/// The oldest schema this build can bring up to date.
+const OLDEST_VERSION: i64 = 5;
+
+/// Schema version 5; [`BILLING_SCHEMA`] makes it 6. `accounts.uid` is a random UUID that stays the same across
 /// key rotations (unlike `client_id`). A registration belongs to a session and
 /// goes with it. `pending_purges` lists client ids whose rows still have to be
 /// deleted. `server_keys` holds the server's VAPID signing key.
@@ -115,6 +118,20 @@ const SCHEMA: &str = "
     CREATE TABLE server_keys (name TEXT PRIMARY KEY, value BLOB NOT NULL);
 ";
 
+/// Version 6: what an account has paid for, as Stripe last said ([`Billing`]).
+const BILLING_SCHEMA: &str = "
+    ALTER TABLE accounts ADD COLUMN stripe_customer TEXT;
+    ALTER TABLE accounts ADD COLUMN stripe_subscription TEXT;
+    ALTER TABLE accounts ADD COLUMN stripe_status TEXT;
+    ALTER TABLE accounts ADD COLUMN billing_interval TEXT;
+    ALTER TABLE accounts ADD COLUMN billing_free INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE accounts ADD COLUMN billing_ends INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE accounts ADD COLUMN paid_until_ms INTEGER;
+    ALTER TABLE accounts ADD COLUMN trial_used INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE accounts ADD COLUMN billing_checked_ms INTEGER;
+    CREATE UNIQUE INDEX accounts_stripe_customer ON accounts (stripe_customer);
+";
+
 /// The key format every account is on (the only one since 0.5).
 pub const KEY_FORMAT: u8 = 2;
 
@@ -138,6 +155,30 @@ pub struct Account {
     pub key_format: u8,
     pub disabled: bool,
     pub created_ms: i64,
+    pub billing: Billing,
+}
+
+/// What an account has paid for. Written only from Stripe's answers
+/// (`crate::billing`); all empty without billing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Billing {
+    /// Stripe's id for the account.
+    pub customer: Option<String>,
+    /// The subscription the rest is about.
+    pub subscription: Option<String>,
+    /// Stripe's word for its state, such as `active`.
+    pub status: Option<String>,
+    /// `month` or `year`.
+    pub interval: Option<String>,
+    /// It has the free accounts' coupon.
+    pub free: bool,
+    /// It was cancelled and won't renew.
+    pub ends: bool,
+    /// The end of the time that is paid for, or of the trial.
+    pub paid_until_ms: Option<i64>,
+    pub trial_used: bool,
+    /// When Stripe last answered.
+    pub checked_ms: Option<i64>,
 }
 
 impl std::fmt::Debug for Account {
@@ -152,6 +193,7 @@ impl std::fmt::Debug for Account {
             .field("key_format", &self.key_format)
             .field("disabled", &self.disabled)
             .field("created_ms", &self.created_ms)
+            .field("billing", &self.billing)
             .finish()
     }
 }
@@ -211,6 +253,7 @@ pub struct Decoy {
 
 /// What a session token names.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // one at a time, never kept
 pub enum Lookup {
     /// An account's session.
     Real(Session, Account),
@@ -317,7 +360,13 @@ pub struct Db {
 }
 
 const ACCOUNT: &str = "a.id, a.email, a.email_verified, a.password_hash, a.client_id, \
-                       a.key_format, a.disabled, a.created_ms, a.uid";
+                       a.key_format, a.disabled, a.created_ms, a.uid, \
+                       a.stripe_customer, a.stripe_subscription, a.stripe_status, \
+                       a.billing_interval, a.billing_free, a.billing_ends, a.paid_until_ms, \
+                       a.trial_used, a.billing_checked_ms";
+/// Columns read by [`account_row`].
+const ACCOUNT_COLS: usize = 18;
+
 /// What [`Db::delete_dead_rows`] deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeadRows {
@@ -353,6 +402,17 @@ fn account_row(r: &Row<'_>, at: usize) -> rusqlite::Result<Account> {
         disabled: r.get(at + 6)?,
         created_ms: r.get(at + 7)?,
         uid: uuid_at(r, at + 8)?,
+        billing: Billing {
+            customer: r.get(at + 9)?,
+            subscription: r.get(at + 10)?,
+            status: r.get(at + 11)?,
+            interval: r.get(at + 12)?,
+            free: r.get(at + 13)?,
+            ends: r.get(at + 14)?,
+            paid_until_ms: r.get(at + 15)?,
+            trial_used: r.get(at + 16)?,
+            checked_ms: r.get(at + 17)?,
+        },
     })
 }
 
@@ -416,6 +476,7 @@ fn insert_account(
             disabled: false,
             created_ms: now_ms,
             uid,
+            billing: Billing::default(),
         }),
     }
 }
@@ -459,7 +520,7 @@ fn insert_pending_purge(conn: &Connection, client: Uuid, reason: &str, now_ms: i
 }
 
 /// The schema version of the database: 0 for a new one, else
-/// [`SCHEMA_VERSION`]. An older or newer one is refused. Only reads.
+/// [`OLDEST_VERSION`] to [`SCHEMA_VERSION`]. Any other is refused. Only reads.
 fn stored_version(conn: &Connection) -> Result<i64> {
     let (versioned, others): (bool, bool) = conn.query_row(
         "SELECT COUNT(*) FILTER (WHERE name = 'schema_version') > 0,
@@ -484,7 +545,7 @@ fn stored_version(conn: &Connection) -> Result<i64> {
         )));
     }
     // Tables without a version are from before there were accounts.
-    if version != SCHEMA_VERSION && (version != 0 || others) {
+    if version < OLDEST_VERSION && (version != 0 || others) {
         return Err(DbError::Other(
             "this database is from a release before 0.7.0; start 0.14.0 once, then this version"
                 .to_string(),
@@ -494,8 +555,8 @@ fn stored_version(conn: &Connection) -> Result<i64> {
 }
 
 impl Db {
-    /// Opens (or creates) the database at `path`. One with another schema than
-    /// [`SCHEMA_VERSION`] is refused and left as it is.
+    /// Opens (or creates) the database at `path`, bringing one from
+    /// [`OLDEST_VERSION`] on up to date. Any other is refused and left as it is.
     pub fn open(path: &Path) -> Result<Db> {
         Db::init(Connection::open(path)?)
     }
@@ -516,8 +577,12 @@ impl Db {
              CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);",
         )?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if stored_version(&tx)? == 0 {
+        let version = stored_version(&tx)?;
+        if version == 0 {
             tx.execute_batch(SCHEMA)?;
+        }
+        if version < SCHEMA_VERSION {
+            tx.execute_batch(BILLING_SCHEMA)?;
             tx.execute(
                 "INSERT INTO schema_version (version) VALUES (?1)",
                 [SCHEMA_VERSION],
@@ -1428,6 +1493,59 @@ impl Db {
         .await
     }
 
+    // Billing.
+
+    pub async fn account_by_customer(&self, customer: &str) -> Result<Option<Account>> {
+        self.account_where("a.stripe_customer = ?1", customer.to_string())
+            .await
+    }
+
+    /// Stores Stripe's id for the account.
+    pub async fn set_stripe_customer(&self, id: i64, customer: String) -> Result<bool> {
+        self.set_account(id, "stripe_customer", customer).await
+    }
+
+    /// Stores what Stripe said about the account (not its customer id).
+    pub async fn set_billing(&self, id: i64, b: Billing) -> Result<()> {
+        self.run(move |conn| {
+            conn.execute(
+                "UPDATE accounts SET stripe_subscription = ?2, stripe_status = ?3,
+                     billing_interval = ?4, billing_free = ?5, billing_ends = ?6,
+                     paid_until_ms = ?7, trial_used = ?8, billing_checked_ms = ?9
+                 WHERE id = ?1",
+                params![
+                    id,
+                    b.subscription,
+                    b.status,
+                    b.interval,
+                    b.free,
+                    b.ends,
+                    b.paid_until_ms,
+                    b.trial_used,
+                    b.checked_ms
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The accounts Stripe knows that it was last asked about before
+    /// `before_ms`, longest ago first.
+    pub async fn billing_due(&self, before_ms: i64) -> Result<Vec<Account>> {
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {ACCOUNT} FROM accounts a
+                 WHERE a.stripe_customer IS NOT NULL
+                     AND COALESCE(a.billing_checked_ms, 0) < ?1
+                 ORDER BY a.billing_checked_ms, a.id"
+            ))?;
+            let rows = stmt.query_map([before_ms], |r| account_row(r, 0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+
     // The operator CLI.
 
     /// Every account with its sessions, by email address.
@@ -1441,8 +1559,8 @@ impl Db {
             let rows = stmt.query_map([], |r| {
                 Ok(AccountSummary {
                     account: account_row(r, 0)?,
-                    sessions: r.get(9)?,
-                    last_used_ms: r.get(10)?,
+                    sessions: r.get(ACCOUNT_COLS)?,
+                    last_used_ms: r.get(ACCOUNT_COLS + 1)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -2182,7 +2300,7 @@ mod tests {
     #[test]
     fn older_schemas_are_refused_and_left_unchanged() {
         // 0: tables, but no version.
-        for version in 0..SCHEMA_VERSION {
+        for version in 0..OLDEST_VERSION {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("velvet-server.sqlite3");
             let conn = Connection::open(&path).unwrap();
@@ -2207,6 +2325,49 @@ mod tests {
             );
             assert!(std::fs::read(&path).unwrap() == before, "version {version}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_version_5_database_is_brought_up_to_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("velvet-server.sqlite3");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_version (version INTEGER NOT NULL);
+             INSERT INTO schema_version (version) VALUES (5);
+             INSERT INTO accounts (email, email_verified, password_hash, client_id, key_format,
+                 created_ms, uid)
+             VALUES ('ana@example.com', 1, 'x', '00000000-0000-0000-0000-000000000001', 2, 7,
+                 '00000000-0000-0000-0000-000000000002');
+             INSERT INTO sessions (account_id, token_hash, kind, name, scopes, created_ms,
+                 last_used_ms)
+             VALUES (1, 'h', 'device', 'phone', 'sync', 7, 7);",
+        )
+        .unwrap();
+        drop(conn);
+        // The second time there is nothing left to do.
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let a = db.account_by_email("ana@example.com").await.unwrap();
+            let a = a.expect("kept");
+            assert!(a.email_verified);
+            assert_eq!((a.id, a.client_id, a.created_ms), (1, client(1), 7));
+            assert_eq!(a.billing, Billing::default());
+            assert_eq!(db.sessions(1).await.unwrap().len(), 1);
+        }
+        // The same tables as a new database.
+        let schema = |path: &Path| -> Vec<String> {
+            let conn = Connection::open(path).unwrap();
+            let mut stmt = conn
+                .prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let fresh = dir.path().join("fresh.sqlite3");
+        Db::open(&fresh).unwrap();
+        assert_eq!(schema(&path), schema(&fresh));
     }
 
     #[test]

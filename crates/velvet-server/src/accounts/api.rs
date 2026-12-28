@@ -44,6 +44,7 @@ use super::secret::{
     normalize_new_email, verify_password,
 };
 use super::{pairing, rotation};
+use crate::billing;
 use crate::config::SignupMode;
 use crate::gate::json_response;
 use crate::signout::{Notice, session_ids};
@@ -61,9 +62,16 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// The routes, relative to `<prefix>/account/api`.
-pub(crate) fn router() -> Router<Arc<AppState>> {
-    Router::new()
+/// The routes, relative to `<prefix>/account/api`; `billing/*` with `billing`.
+pub(crate) fn router(billing: bool) -> Router<Arc<AppState>> {
+    let router = if billing {
+        Router::new()
+            .route("/billing/checkout", post(billing::checkout))
+            .route("/billing/portal", post(billing::portal))
+    } else {
+        Router::new()
+    };
+    router
         .route("/info", get(info))
         .route("/signup", post(signup))
         .route("/login", post(login))
@@ -108,7 +116,12 @@ impl ApiError {
         }
     }
 
-    pub(super) fn internal() -> ApiError {
+    /// The text for this error.
+    pub(crate) fn message(&self) -> &'static str {
+        message(self.code)
+    }
+
+    pub(crate) fn internal() -> ApiError {
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
     }
 }
@@ -142,6 +155,10 @@ fn message(code: &str) -> &'static str {
         "token_invalid" => "The link is invalid, used or expired.",
         "body_too_large" => "The request body is too large.",
         "bad_request" => "The request body isn't valid JSON for this call.",
+        "already_subscribed" => "This account already has a subscription.",
+        "no_subscription" => "This account has no subscription.",
+        "subscription_active" => "Cancel the subscription first.",
+        "billing_unavailable" => "Billing can't be reached. Try again later.",
         "busy" => "The server is busy. Try again in a few seconds.",
         _ => "The server failed.",
     }
@@ -176,7 +193,7 @@ impl From<DbError> for ApiError {
     }
 }
 
-pub(super) type ApiResult = Result<Response, ApiError>;
+pub(crate) type ApiResult = Result<Response, ApiError>;
 
 /// The authenticated caller.
 pub(crate) struct Caller {
@@ -198,6 +215,7 @@ impl Caller {
 }
 
 /// Any caller, a decoy included ([`any_caller`]).
+#[allow(clippy::large_enum_variant)] // one at a time, never kept
 pub(crate) enum AnyCaller {
     Real(Caller),
     /// A decoy session's id.
@@ -248,7 +266,7 @@ pub(crate) async fn any_caller(
 
 /// The body as `T`: `413` past [`MAX_BODY`], `400 bad_request` if it isn't
 /// such JSON.
-pub(super) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiError> {
+pub(crate) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiError> {
     let bytes = axum::body::to_bytes(body, MAX_BODY)
         .await
         .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"))?;
@@ -260,7 +278,7 @@ pub(super) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiE
 /// with `TRUST_FORWARDED`, else the socket peer. IPv6 addresses are keyed by
 /// their /64 (`2001:db8:1:2::/64`), IPv4-mapped ones as IPv4; a forwarded
 /// value that isn't an IP is kept as it is.
-pub(super) fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extensions) -> String {
+pub(crate) fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extensions) -> String {
     if trust_forwarded {
         let forwarded = headers
             .get_all("x-forwarded-for")
@@ -296,7 +314,7 @@ fn rate_limit_key(ip: IpAddr) -> String {
 }
 
 /// Counts a try against `key`: `429 rate_limited` past `limit` per `window`.
-pub(super) fn limit(
+pub(crate) fn limit(
     state: &AppState,
     key: &str,
     limit: u32,
@@ -389,7 +407,7 @@ pub(super) fn no_content() -> ApiResult {
 
 /// The caller ([`caller`]), if a device session: `403 device_required` for
 /// a token.
-pub(super) async fn device_caller(
+pub(crate) async fn device_caller(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Caller, ApiError> {
@@ -449,17 +467,18 @@ pub(super) async fn device_session(
 // Handlers.
 
 async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
-    json(
-        StatusCode::OK,
-        json!({
-            "signup": state.cfg.signup.as_str(),
-            "smtp": state.mailer.is_some(),
-            "email_confirmation": state.confirmation_on(),
-            "version": env!("CARGO_PKG_VERSION"),
-            "push": true,
-            "vapid_public_key": state.vapid.public_key_b64(),
-        }),
-    )
+    let mut info = json!({
+        "signup": state.cfg.signup.as_str(),
+        "smtp": state.mailer.is_some(),
+        "email_confirmation": state.confirmation_on(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "push": true,
+        "vapid_public_key": state.vapid.public_key_b64(),
+    });
+    if state.billing.is_some() {
+        info["billing"] = json!(true);
+    }
+    json(StatusCode::OK, info)
 }
 
 #[derive(Deserialize)]
@@ -636,16 +655,17 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
     let caller = caller(&state, &headers).await?;
     caller.need(Scopes::ACCOUNT_READ)?;
     let a = &caller.account;
-    json(
-        StatusCode::OK,
-        json!({
-            "email": a.email,
-            "email_verified": a.email_verified,
-            "uid": a.uid,
-            "client_id": a.client_id,
-            "key_format": a.key_format,
-        }),
-    )
+    let mut me = json!({
+        "email": a.email,
+        "email_verified": a.email_verified,
+        "uid": a.uid,
+        "client_id": a.client_id,
+        "key_format": a.key_format,
+    });
+    if state.billing.is_some() {
+        me["billing"] = billing::shown(&a.billing);
+    }
+    json(StatusCode::OK, me)
 }
 
 async fn sessions(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {

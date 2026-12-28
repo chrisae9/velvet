@@ -11,6 +11,7 @@
 //! - `disable <email>`, `enable <email>`.
 //! - `delete <email> --yes`: purges the account's sync data, then deletes it.
 //! - `list`: every account.
+//! - `billing-refresh`: asks Stripe again what every account has paid for.
 //! - `orphans`: client ids in the sync database no account owns. Deletes
 //!   nothing.
 
@@ -24,7 +25,7 @@ use crate::accounts::api::new_client_id;
 use crate::accounts::db::{Account, DbError, EmailPurpose};
 use crate::accounts::rotation::{lock_account, purge_and_delete};
 use crate::accounts::secret::{dummy_hash, normalize_email, normalize_new_email};
-use crate::{AppState, Config, SignupMode, VelvetServer, mail, ms, now_ms};
+use crate::{AppState, Config, SignupMode, VelvetServer, billing, mail, ms, now_ms};
 
 const USAGE: &str = "usage: velvet-server admin <command>
   create-user <email>
@@ -34,6 +35,7 @@ const USAGE: &str = "usage: velvet-server admin <command>
   enable <email>
   delete <email> --yes
   list
+  billing-refresh
   orphans";
 
 /// Runs one command (`args` are the words after `admin`) on the databases in
@@ -87,6 +89,10 @@ async fn command(args: &[String], cfg: &Config, out: &mut impl Write) -> Result<
         "list" => {
             Parsed::new(rest, &[], &[])?.no_positional()?;
             list(state, out).await
+        }
+        "billing-refresh" => {
+            Parsed::new(rest, &[], &[])?.no_positional()?;
+            billing_refresh(state, out).await
         }
         "orphans" => {
             Parsed::new(rest, &[], &[])?.no_positional()?;
@@ -194,6 +200,10 @@ async fn delete(
             account.email
         ));
     }
+    // The running server could still start a checkout: its locks are its own.
+    let _billing = billing::may_delete(state, &account)
+        .await
+        .map_err(|e| format!("{} wasn't deleted. {}", account.email, e.message()))?;
     // The running server's `sync_writes` locks are in its own process and
     // don't order this against its writes (they only order this against
     // itself); SQLite's locking does. Each
@@ -254,6 +264,20 @@ async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
         say(out, line.join("  ").trim_end().to_string())?;
     }
     Ok(())
+}
+
+async fn billing_refresh(state: &AppState, out: &mut impl Write) -> Result<(), String> {
+    let service = state.billing.as_ref().ok_or("Billing is off.")?;
+    let (asked, failed) = billing::refresh_due(state, service, i64::MAX)
+        .await
+        .map_err(|e| format!("asking Stripe stopped: {e}"))?;
+    say(
+        out,
+        format!(
+            "Asked about {}; {failed} failed.",
+            count(asked as u64, "account")
+        ),
+    )
 }
 
 async fn orphans(state: &AppState, out: &mut impl Write) -> Result<(), String> {
