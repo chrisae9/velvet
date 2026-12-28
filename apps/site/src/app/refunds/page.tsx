@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Article, Contact, Email } from "@/components/Article";
+import { policy } from "@/policy";
 
 export const metadata: Metadata = {
   title: "Refunds and canceling: Velvet Tasks",
@@ -12,13 +13,13 @@ export default function Refunds() {
       <h2>Canceling</h2>
       <p>
         Cancel any time in Settings under Account and devices, through Link with the email address you paid with, or by emailing <Email />. Sync keeps working until the end of the
-        time you&apos;ve paid for, and you aren&apos;t charged again. Cancel during the 14-day free trial and you pay nothing.
+        time you&apos;ve paid for, and you aren&apos;t charged again. Cancel during the {policy.trialDays}-day free trial and you pay nothing.
       </p>
 
       <h2>Refunds</h2>
       <ul>
         <li>
-          <strong>Your first payment:</strong> ask within 14 days of it and we&apos;ll refund it in full, for any reason. If you had a free trial, the first payment is the one
+          <strong>Your first payment:</strong> ask within {policy.refundDays} days of it and we&apos;ll refund it in full, for any reason. If you had a free trial, the first payment is the one
           taken when the trial ended.
         </li>
         <li>

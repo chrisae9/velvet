@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Article, Contact, Email } from "@/components/Article";
 import { links } from "@/links";
+import { policy } from "@/policy";
 
 export const metadata: Metadata = {
   title: "Support: Velvet Tasks",
@@ -35,7 +36,7 @@ export default function Support() {
 
       <h3>How do I get a refund?</h3>
       <p>
-        Email us within 14 days of your first payment, or ask Link, and we&apos;ll refund it in full. The <a href={links.refunds}>refund policy</a> has the details.
+        Email us within {policy.refundDays} days of your first payment, or ask Link, and we&apos;ll refund it in full. The <a href={links.refunds}>refund policy</a> has the details.
       </p>
 
       <h3>How do I delete my account?</h3>

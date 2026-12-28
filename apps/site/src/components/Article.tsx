@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Box, Container, Typography } from "@mui/material";
 import { Footer } from "./Sections";
 import { Nav } from "./Nav";
+import { policy } from "@/policy";
 
 // Velvet Tasks Sync isn't open yet: the policy pages say so until it is.
 const ON_SALE = false;
@@ -42,7 +43,7 @@ export function Article({ title, dated, children }: { title: string; dated?: boo
 }
 
 export function Email() {
-  return <a href="mailto:contact@porple.software">contact@porple.software</a>;
+  return <a href={`mailto:${policy.contactEmail}`}>{policy.contactEmail}</a>;
 }
 
 /** Who we are and how to reach us, at the end of each policy and on Support. */

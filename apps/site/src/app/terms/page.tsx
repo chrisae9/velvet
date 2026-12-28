@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Article, Contact, Email } from "@/components/Article";
 import { links } from "@/links";
+import { policy } from "@/policy";
 
 export const metadata: Metadata = {
   title: "Terms of service: Velvet Tasks",
@@ -33,19 +34,19 @@ export default function Terms() {
 
       <h2>Free trial</h2>
       <p>
-        A new subscription starts with a 14-day free trial, one per person. You give a payment card at the start. If you don&apos;t cancel before the trial ends, the first
+        A new subscription starts with a {policy.trialDays}-day free trial, one per person. You give a payment card at the start. If you don&apos;t cancel before the trial ends, the first
         payment is taken then. We&apos;ll email you before it ends.
       </p>
 
       <h2>Price and renewal</h2>
       <ul>
         <li>
-          Velvet Tasks Sync costs $2.99 a month or $29.99 a year, plus any tax. The price in your own currency may differ, and checkout shows it before you pay.
+          Velvet Tasks Sync costs {policy.priceMonth} a month or {policy.priceYear} a year, plus any tax. The price in your own currency may differ, and checkout shows it before you pay.
         </li>
         <li>It renews each month or year until you cancel.</li>
-        <li>You&apos;ll get an email before each renewal, so that you have time to cancel. For a yearly plan, we also email you 30 to 45 days before.</li>
+        <li>You&apos;ll get an email before each renewal, so that you have time to cancel. For a yearly plan, we also email you {policy.yearlyReminder} before.</li>
         <li>Link, a Stripe service, sells the subscription and takes the payment. Its terms cover the payment itself.</li>
-        <li>If the price goes up, we&apos;ll email you at least 30 days before your next renewal, and you can cancel first.</li>
+        <li>If the price goes up, we&apos;ll email you at least {policy.priceChangeNoticeDays} days before your next renewal, and you can cancel first.</li>
       </ul>
 
       <h2>Canceling and refunds</h2>
@@ -55,23 +56,26 @@ export default function Terms() {
           you&apos;ve paid for.
         </li>
         <li>
-          If you&apos;re not happy, ask within 14 days of your first payment and we&apos;ll refund it in full, for any reason. Later renewals aren&apos;t refundable, which is
+          If you&apos;re not happy, ask within {policy.refundDays} days of your first payment and we&apos;ll refund it in full, for any reason. Later renewals aren&apos;t refundable, which is
           why you get a reminder before each one. The <a href={links.refunds}>refund policy</a> has the details.
         </li>
         <li>That limit doesn&apos;t apply where the law gives you more, or where these terms promise a refund.</li>
+        <li>
+          Deleting your account cancels your subscription right away. The time left isn&apos;t refunded, unless you&apos;re within the {policy.refundDays} days above.
+        </li>
       </ul>
 
       <h2>After your subscription ends</h2>
       <p>Your tasks always stay on your devices. On our server, counted from a few days after the end of your subscription:</p>
       <ul>
         <li>
-          <strong>First 30 days:</strong> your devices still receive changes, but new changes aren&apos;t uploaded.
+          <strong>First {policy.syncOffAfterDays} days:</strong> new changes stay on each device until you renew. A device with no new changes can still get what was synced before.
         </li>
         <li>
-          <strong>After 30 days:</strong> sync is off.
+          <strong>After {policy.syncOffAfterDays} days:</strong> sync is off.
         </li>
         <li>
-          <strong>After 90 days:</strong> we delete the encrypted copy of your tasks. We keep your account, so you can come back.
+          <strong>After {policy.tasksDeletedAfterDays} days:</strong> we delete the encrypted copy of your tasks. We keep your account, so you can come back.
         </li>
       </ul>
       <p>We email you before sync stops and before anything is deleted.</p>
@@ -87,7 +91,7 @@ export default function Terms() {
 
       <h2>If we stop or change the service</h2>
       <p>
-        We may improve or change the service. If we ever shut it down, we&apos;ll give at least 60 days&apos; notice and refund the unused part of your subscription.
+        We may improve or change the service. If we ever shut it down, we&apos;ll give at least {policy.shutdownNoticeDays} days&apos; notice and refund the unused part of your subscription.
       </p>
 
       <h2>What we promise, and what we can&apos;t</h2>
@@ -105,7 +109,7 @@ export default function Terms() {
 
       <h2>Changes and contact</h2>
       <p>
-        If we change these terms in a way that matters, we&apos;ll email you at least 30 days before. If you don&apos;t agree, you can cancel before they start.
+        If we change these terms in a way that matters, we&apos;ll email you at least {policy.termsChangeNoticeDays} days before. If you don&apos;t agree, you can cancel before they start.
       </p>
       <Contact />
     </Article>
