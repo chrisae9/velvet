@@ -55,7 +55,8 @@ turn it on together (some of them is a start-up error), and it needs `SMTP_URL` 
 | `LAPSE_DELETE_DAYS`     | `90`    | Then the server's copy of the tasks is deleted. The account stays. |
 | `LAPSE_WARN_DAYS`       | `7`     | An email goes out this long before each of the two. Nothing is deleted without it, or before the day it names is over everywhere. |
 | `YEARLY_REMINDER_DAYS`  | `40`    | An email goes out this long before a yearly renewal. |
-| `STRIPE_FREE_COUPON`    | unset   | A subscription with this coupon counts as a free account. |
+| `STRIPE_FREE_COUPON`    | unset   | A subscription with this coupon counts as a free account. Make it 100% off, forever. |
+| `BILLING_START_ANYWAY`  | `false` | The server refuses to switch billing on while accounts have no running subscription, since they would stop syncing. `true`: go on. See [Switching billing on](#switching-billing-on). |
 
 The wording itself is in `crates/velvet-server/src/billing/text.rs`. If the website has terms, keep
 them in step.
@@ -166,11 +167,11 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged (by the hourly sweep if that fails or the server stops first). |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
 | `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. With billing on, its subscription is cancelled at once first; if that fails, `502 billing_unavailable` and nothing is deleted. An email then says so, and whether a refund is still possible. |
-| `POST billing/checkout` | device            | `{interval, consent}` (`month` or `year`, and the text the person agreed to, which is recorded) → `{url}`: Stripe's page for a new subscription. `409 already_subscribed` while one is running. |
+| `POST billing/checkout` | device            | `{interval, consent, code?}` (`month` or `year`, the text the person agreed to, which is recorded, and a promotion code for `STRIPE_FREE_COUPON`, which makes it free and needs no card; `404 code_invalid` if it can't be used) → `{url}`: Stripe's page for a new subscription. `409 already_subscribed` while one is running. |
 | `POST billing/portal`  | device            | `{url}`: Stripe's page to manage the subscription. `409 no_subscription` for an account that never had one. |
 
 The `billing` routes are there only with billing on. Then `info` has `"billing": true`, and `me` has
-`"billing": {status, interval, free, ends, paid_until, trial_used, sync, sync_message, sync_off_at, delete_at,
+`"billing": {status, interval, free, ends, paid_until, trial_used, sync, sync_message, sync_off_on, delete_on,
 delete_warning, refund_policy}`, as Stripe last answered:
 `status` is `none` or Stripe's own, and `paid_until` is in milliseconds. `sync` is `never`
 (no subscription yet), `on`, `read_only` or `off`, and `sync_message` the sentence to show for it. A
@@ -249,11 +250,35 @@ docker compose exec velvet-server velvet-server admin <command>
 | `reset-link <email>` | `Reset link for <email> (valid 24 hours): …`, to pass on. |
 | `disable <email>`, `enable <email>` | A disabled account can't sign in or sync; its data stays. |
 | `delete <email> --yes` | Purges the account's sync data (and a pending rotation's), then deletes the account. Without `--yes` it changes nothing and exits 1 with an error asking for `--yes`. |
-| `list` | `EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC`, one row per account. Last sync is the latest use of any of its sessions, in UTC. |
+| `list` | `EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC  ACCOUNT ID`, one row per account. Last sync is the latest use of any of its sessions, in UTC. |
+| `comp <email>` | With billing on: gives the account a free subscription, for good. |
 | `billing-refresh` | With billing on: asks Stripe again what every account has paid for. |
 | `orphans` | Client ids in the sync database that no account owns (left from before accounts), one per line, then the count. Deletes nothing. |
 
 Each exits 0, or 1 with the error on stderr.
+
+### Switching billing on
+
+Do this while the server still runs without billing, so that nobody's sync stops:
+
+1. Add the settings to the service's environment in your compose file, but don't restart the server.
+2. For each account that should sync for free (`run` starts a container of its own, with the new
+   settings):
+   `docker compose run --rm velvet-server admin comp <email>`
+3. `docker compose up -d`. If accounts would still stop syncing, the server says how many and doesn't
+   start.
+
+If billing was on before, run `admin billing-refresh` the same way first: people may have renewed.
+Emails about a lapse count from here again, and nothing is deleted before a new one went out.
+
+**Free accounts from Stripe's dashboard:** make a customer whose metadata has `velvet_account` set to
+the ACCOUNT ID from `list`, then a subscription with the coupon. The webhook links them; if it gets
+lost, send it again from Stripe. An account that already has a customer ignores a second one; use
+`comp` for it.
+
+The webhook's address is `<server>/billing/webhook`. It needs these events: `checkout.session.completed`,
+`customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,
+`invoice.paid`.
 
 ### Upgrading the account database
 

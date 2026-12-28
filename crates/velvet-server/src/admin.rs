@@ -11,7 +11,9 @@
 //! - `disable <email>`, `enable <email>`.
 //! - `delete <email> --yes`: purges the account's sync data, then deletes it.
 //!   Its subscription is cancelled first.
-//! - `list`: every account.
+//! - `comp <email>`: a free subscription, for good.
+//! - `list`: every account. ACCOUNT ID goes into a Stripe customer's metadata
+//!   (`velvet_account`) to link one made in the dashboard.
 //! - `billing-refresh`: asks Stripe again what every account has paid for.
 //! - `orphans`: client ids in the sync database no account owns. Deletes
 //!   nothing.
@@ -26,6 +28,7 @@ use crate::accounts::api::new_client_id;
 use crate::accounts::db::{Account, DbError, EmailPurpose};
 use crate::accounts::rotation::{lock_account, purge_and_delete};
 use crate::accounts::secret::{dummy_hash, normalize_email, normalize_new_email};
+use crate::billing::Comped;
 use crate::{AppState, Config, SignupMode, VelvetServer, billing, mail, ms, now_ms};
 
 const USAGE: &str = "usage: velvet-server admin <command>
@@ -35,6 +38,7 @@ const USAGE: &str = "usage: velvet-server admin <command>
   disable <email>
   enable <email>
   delete <email> --yes
+  comp <email>
   list
   billing-refresh
   orphans";
@@ -90,6 +94,10 @@ async fn command(args: &[String], cfg: &Config, out: &mut impl Write) -> Result<
         "list" => {
             Parsed::new(rest, &[], &[])?.no_positional()?;
             list(state, out).await
+        }
+        "comp" => {
+            let a = Parsed::new(rest, &[], &[])?;
+            comp(state, out, a.one_positional()?).await
         }
         "billing-refresh" => {
             Parsed::new(rest, &[], &[])?.no_positional()?;
@@ -246,8 +254,17 @@ async fn delete(
 async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
     let summaries = state.db.account_summaries().await.map_err(failed)?;
     let yes_no = |b: bool| if b { "yes" } else { "no" }.to_string();
-    let mut rows =
-        vec![["EMAIL", "VERIFIED", "CLIENT ID", "SESSIONS", "LAST SYNC"].map(String::from)];
+    let mut rows = vec![
+        [
+            "EMAIL",
+            "VERIFIED",
+            "CLIENT ID",
+            "SESSIONS",
+            "LAST SYNC",
+            "ACCOUNT ID",
+        ]
+        .map(String::from),
+    ];
     for s in summaries {
         let last = s
             .last_used_ms
@@ -262,9 +279,10 @@ async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
             s.account.client_id.to_string(),
             s.sessions.to_string(),
             last,
+            s.account.uid.to_string(),
         ]);
     }
-    let mut widths = [0; 5];
+    let mut widths = [0; 6];
     for row in &rows {
         for (w, cell) in widths.iter_mut().zip(row) {
             *w = (*w).max(cell.chars().count());
@@ -279,6 +297,22 @@ async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
         say(out, line.join("  ").trim_end().to_string())?;
     }
     Ok(())
+}
+
+async fn comp(state: &AppState, out: &mut impl Write, email: &str) -> Result<(), String> {
+    let service = state.billing.as_ref().ok_or("Billing is off.")?;
+    let account = find(state, email).await?;
+    let email = &account.email;
+    let done = billing::comp(state, service, &account)
+        .await
+        .map_err(|e| format!("{email} didn't get a free subscription: {e}"))?;
+    match done {
+        Comped::Now => say(out, format!("{email} now syncs for free.")),
+        Comped::Already => say(out, format!("{email} already syncs for free.")),
+        Comped::Pays => Err(format!(
+            "{email} has a trial or a paid subscription. Cancel it in Stripe first."
+        )),
+    }
 }
 
 async fn billing_refresh(state: &AppState, out: &mut impl Write) -> Result<(), String> {

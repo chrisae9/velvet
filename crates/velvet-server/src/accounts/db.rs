@@ -618,6 +618,55 @@ impl Db {
         })
     }
 
+    /// Notes whether billing is on. When it is being switched on, returns how
+    /// many accounts would stop syncing: those not paid until `paid_ms` or
+    /// later. Unless `anyway`, billing then stays noted as off.
+    ///
+    /// Switching it on sets aside the notices sent before, since people synced
+    /// normally in between: a deletion needs a new one.
+    pub(crate) fn note_billing(
+        &self,
+        on: bool,
+        anyway: bool,
+        paid_ms: i64,
+        now_ms: i64,
+    ) -> Result<u64> {
+        let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !on {
+            tx.execute("DELETE FROM server_keys WHERE name = 'billing'", [])?;
+            tx.commit()?;
+            return Ok(0);
+        }
+        let was_on: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM server_keys WHERE name = 'billing')",
+            [],
+            |r| r.get(0),
+        )?;
+        if was_on {
+            return Ok(0);
+        }
+        let without: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM accounts WHERE disabled = 0 AND COALESCE(paid_until_ms, 0) < ?1",
+            [paid_ms],
+            |r| r.get(0),
+        )?;
+        if without == 0 || anyway {
+            tx.execute(
+                "INSERT INTO server_keys (name, value) VALUES ('billing', x'01')",
+                [],
+            )?;
+            tx.execute(
+                "UPDATE billing_notices SET kind = kind || ' before ' || ?1
+                 WHERE kind != 'consent' AND kind NOT LIKE '% before %'",
+                [now_ms],
+            )?;
+            tx.execute("UPDATE accounts SET data_deleted_ms = NULL", [])?;
+        }
+        tx.commit()?;
+        Ok(without.unsigned_abs())
+    }
+
     /// The server's VAPID signing key (PKCS#8), made and stored on first use.
     /// Blocking: called once while the server is built.
     pub(crate) fn vapid_key(&self) -> Result<Vec<u8>> {
@@ -1519,14 +1568,30 @@ impl Db {
 
     // Billing.
 
+    pub async fn account_by_uid(&self, uid: Uuid) -> Result<Option<Account>> {
+        self.account_where("a.uid = ?1", uid.to_string()).await
+    }
+
     pub async fn account_by_customer(&self, customer: &str) -> Result<Option<Account>> {
         self.account_where("a.stripe_customer = ?1", customer.to_string())
             .await
     }
 
-    /// Stores Stripe's id for the account.
-    pub async fn set_stripe_customer(&self, id: i64, customer: String) -> Result<bool> {
-        self.set_account(id, "stripe_customer", customer).await
+    /// Stores Stripe's id for the account unless it has one, and returns the one
+    /// it has then: the operator CLI and the server don't share locks.
+    pub async fn set_stripe_customer(&self, id: i64, customer: String) -> Result<String> {
+        self.run(move |conn| {
+            let found = conn
+                .query_row(
+                    "UPDATE accounts SET stripe_customer = COALESCE(stripe_customer, ?2)
+                     WHERE id = ?1 RETURNING stripe_customer",
+                    params![id, customer],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            found.ok_or_else(|| DbError::Other("the account is gone".into()))
+        })
+        .await
     }
 
     /// Stores what Stripe said about the account (not its customer id).

@@ -61,6 +61,10 @@ async fn serve() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Err(e) = service.check_billing_start() {
+        error!("{e}");
+        return ExitCode::FAILURE;
+    }
     let listener = match tokio::net::TcpListener::bind(&listen).await {
         Ok(l) => l,
         Err(e) => {

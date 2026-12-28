@@ -136,6 +136,10 @@ async fn due(
         return once(Notice::ReadOnly).await;
     }
     if now < day_over(t.sync_off) {
+        // Not once the day it names has passed.
+        if now >= day_over(t.sync_off) - 12 * HOUR_MS {
+            return Ok(None);
+        }
         return once(Notice::SyncOffSoon).await;
     }
     if now < t.delete - warn_ms {
@@ -156,6 +160,22 @@ async fn due(
             Ok(kept.then_some(Step::Send(Notice::DeleteSoon)))
         }
     }
+}
+
+/// The days sync stops and the copy is deleted, as the emails name them.
+pub(super) async fn days(
+    state: &AppState,
+    cfg: &StripeConfig,
+    account: &Account,
+) -> Result<Option<(String, String)>, DbError> {
+    let b = &account.billing;
+    let (Some(paid), Some(t)) = (b.paid_until_ms, times(cfg, b)) else {
+        return Ok(None);
+    };
+    let soon = Notice::DeleteSoon.as_str();
+    let named = state.db.billing_notice(account.id, soon, paid).await?;
+    let delete = t.delete.max(named.unwrap_or(t.delete));
+    Ok(Some((text::iso_day(t.sync_off), text::iso_day(delete))))
 }
 
 /// Sends what is due and deletes what is due, for every account.

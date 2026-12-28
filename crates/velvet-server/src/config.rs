@@ -68,6 +68,9 @@ pub struct StripeConfig {
     pub trial_days: u32,
     /// `STRIPE_FREE_COUPON`: a subscription with this coupon is a free account.
     pub free_coupon: Option<String>,
+    /// `BILLING_START_ANYWAY` [false]: switch billing on although some accounts
+    /// have no running subscription and will stop syncing.
+    pub start_anyway: bool,
     /// `REFUND_DAYS` [14]: how long after their first payment people can ask
     /// for it back.
     pub refund_days: u32,
@@ -103,6 +106,7 @@ impl std::fmt::Debug for StripeConfig {
             .field("refund_days", &self.refund_days)
             .field("support_email", &self.support_email)
             .field("refund_policy_url", &self.refund_policy_url)
+            .field("start_anyway", &self.start_anyway)
             .field("grace_hours", &self.grace_hours)
             .field("sync_off_days", &self.sync_off_days)
             .field("delete_days", &self.delete_days)
@@ -145,6 +149,10 @@ impl StripeConfig {
             support_email,
             refund_policy_url: get("REFUND_POLICY_URL"),
             free_coupon: get("STRIPE_FREE_COUPON"),
+            start_anyway: match get("BILLING_START_ANYWAY") {
+                Some(v) => parse_bool(&v).ok_or("BILLING_START_ANYWAY must be true or false")?,
+                None => false,
+            },
             grace_hours: days("RENEWAL_GRACE_HOURS", 72)?,
             sync_off_days: days("LAPSE_SYNC_OFF_DAYS", 30)?,
             delete_days: days("LAPSE_DELETE_DAYS", 90)?,

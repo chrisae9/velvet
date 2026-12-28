@@ -38,6 +38,16 @@ struct Fake {
     down: Option<u16>,
     /// Refuse to cancel subscriptions.
     keeps: bool,
+    /// Codes that work, and their coupon.
+    codes: HashMap<String, String>,
+    /// Answer calls to this path late.
+    slow: Option<String>,
+    /// Every customer gets an id of its own.
+    many: bool,
+    /// The free coupon's duration, if not `forever`.
+    duration: Option<String>,
+    /// The `velvet_account` metadata of `cus_dash`, made in the dashboard.
+    dash: Option<String>,
 }
 
 type Stripe = Arc<Mutex<Fake>>;
@@ -45,6 +55,10 @@ type Stripe = Arc<Mutex<Fake>>;
 async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String) {
     let (parts, body) = req.into_parts();
     let body: Bytes = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+    let slow = stripe.lock().unwrap().slow.clone();
+    if slow.is_some_and(|p| parts.uri.path() == p) {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
     let mut s = stripe.lock().unwrap();
     let is = |name: &str, value: &str| parts.headers[name] == value;
     assert!(is("authorization", "Bearer rk_test") && parts.headers.contains_key("stripe-version"));
@@ -59,7 +73,7 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
         .collect();
     let path = parts.uri.path().trim_start_matches("/v1/").to_string();
     let call = format!("{} {path}", parts.method);
-    s.calls.push((call.clone(), form));
+    s.calls.push((call.clone(), form.clone()));
     if let Some(status) = s.down {
         let status = StatusCode::from_u16(status).unwrap();
         return (
@@ -68,7 +82,32 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
         );
     }
     let answer = match call.as_str() {
+        "POST customers" if s.many => json!({ "id": format!("cus_n{}", s.calls.len()) }),
         "POST customers" => json!({ "id": "cus_1" }),
+        "GET customers/cus_dash" => {
+            json!({ "id": "cus_dash", "metadata": { "velvet_account": s.dash } })
+        }
+        "GET customers/cus_1" => json!({ "id": "cus_1", "metadata": {} }),
+        "GET customers/cus_other" => {
+            let error = json!({ "error": { "type": "invalid_request_error" } });
+            return (StatusCode::NOT_FOUND, error.to_string());
+        }
+        "GET promotion_codes" => {
+            assert_eq!(form["active"], "true");
+            let found = s.codes.get(&form["code"]);
+            let promo = |c: &String| json!({ "id": "promo_1", "code": form["code"].to_uppercase(), "promotion": { "type": "coupon", "coupon": c } });
+            json!({ "data": found.map(promo).into_iter().collect::<Vec<_>>() })
+        }
+        "GET coupons/free1" => {
+            let duration = s.duration.clone().unwrap_or("forever".into());
+            json!({ "id": "free1", "percent_off": 100.0, "duration": duration })
+        }
+        "POST subscriptions" => {
+            assert_eq!(form["items[0][price]"], "price_month");
+            let sub = free(now_ms() + 30 * DAY_MS, &form["discounts[0][coupon]"]);
+            s.subscriptions.push(sub.clone());
+            sub
+        }
         "GET subscriptions" => json!({ "data": s.subscriptions }),
         "GET invoices" => {
             let invoice = |(paid, at): &(i64, i64)| json!({ "amount_paid": paid, "status_transitions": { "paid_at": at } });
@@ -101,6 +140,19 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
         other => panic!("unexpected call {other}"),
     };
     (StatusCode::OK, answer.to_string())
+}
+
+/// A running subscription with `coupon`.
+fn free(until_ms: i64, coupon: &str) -> Value {
+    let mut sub = subscription("active", until_ms);
+    sub["discounts"] = json!([{ "source": { "type": "coupon", "coupon": coupon } }]);
+    sub
+}
+
+/// The UTC day, as in `me`.
+fn day(ms: i64) -> String {
+    let at = chrono::DateTime::from_timestamp_millis(ms).unwrap();
+    at.format("%Y-%m-%d").to_string()
 }
 
 fn subscription(status: &str, until_ms: i64) -> Value {
@@ -139,6 +191,7 @@ fn settings(api: &str) -> impl FnOnce(&mut Config) + use<> {
             price_year: "price_year".into(),
             trial_days: 14,
             free_coupon: Some("free1".into()),
+            start_anyway: false,
             refund_days: 14,
             support_email: "help@example.com".into(),
             refund_policy_url: Some("https://example.com/refunds".into()),
@@ -331,7 +384,12 @@ async fn checkout_makes_one_customer_and_one_open_page() {
     let names: Vec<&str> = calls.iter().map(|c| c.0.as_str()).collect();
     assert_eq!(names[0], "GET checkout/sessions");
     assert!(names[1].ends_with("/expire"), "{names:?}");
-    assert_eq!(names[2..], ["GET subscriptions", "POST checkout/sessions"]);
+    let rest = [
+        "GET subscriptions",
+        "POST checkout/sessions",
+        "GET subscriptions",
+    ];
+    assert_eq!(names[2..], rest);
     assert_eq!(calls[3].1["line_items[0][price]"], "price_year");
 }
 
@@ -451,14 +509,18 @@ async fn a_webhook_only_makes_the_server_ask() {
         json!({ "status": "active", "interval": "month", "free": false, "ends": false,
                 "paid_until": until, "trial_used": false,
                 "sync": "on", "sync_message": null,
-                "sync_off_at": until + 33 * DAY_MS, "delete_at": until + 93 * DAY_MS,
+                "sync_off_on": day(until + 33 * DAY_MS), "delete_on": day(until + 93 * DAY_MS),
                 "delete_warning": "This also cancels your subscription now.",
                 "refund_policy": "https://example.com/refunds" })
     );
     // Someone else's customer, or no customer at all.
     b.calls();
     assert_eq!(b.event("invoice", "cus_other").await, 200);
-    assert_eq!(b.event("invoice", "").await, 200);
+    let asked: Vec<String> = b.calls().into_iter().map(|(call, _)| call).collect();
+    assert_eq!(asked, ["GET customers/cus_other"]);
+    for id in ["", "../events", "a?b"] {
+        assert_eq!(b.event("invoice", id).await, 200);
+    }
     assert!(b.calls().is_empty());
 }
 
@@ -874,7 +936,7 @@ async fn sync_needs_a_subscription() {
     assert_eq!(up.status(), 402);
     let me = b.me(&token).await;
     assert_eq!(
-        (&me["sync"], &me["sync_off_at"]),
+        (&me["sync"], &me["sync_off_on"]),
         (&json!("never"), &Value::Null)
     );
     // Without a subscription there is never anything to send or to delete.
@@ -1159,4 +1221,291 @@ async fn an_unfinished_checkout_request_holds_nobody_up() {
     let sweep = l.b.server.service.sweep();
     let done = tokio::time::timeout(Duration::from_secs(10), sweep).await;
     assert!(done.is_ok());
+}
+
+#[tokio::test]
+async fn a_free_link_needs_no_card() {
+    let b = billed().await;
+    {
+        let mut s = b.stripe.lock().unwrap();
+        s.codes.insert("FRIENDS".into(), "free1".into());
+        s.codes.insert("HALF".into(), "half_off".into());
+    }
+    let (_, token) = b.account().await;
+    let checkout = async |code: &str| {
+        let body = json!({ "interval": "month", "consent": "I agree.", "code": code });
+        call(&b.server, "POST", "billing/checkout", Some(&token), body).await
+    };
+    // Unknown or switched off, and one that isn't for free accounts.
+    for code in ["NOPE", "HALF", "", " "] {
+        let (status, body) = checkout(code).await;
+        assert_eq!((status, &body["error"]), (404, &json!("code_invalid")));
+    }
+    // Nor one whose coupon runs out.
+    b.stripe.lock().unwrap().duration = Some("once".into());
+    assert_eq!(checkout("FRIENDS").await.0, 404);
+    b.stripe.lock().unwrap().duration = None;
+    b.calls();
+    assert_eq!(checkout("FRIENDS").await.0, 200);
+    let calls = b.calls();
+    let (_, form) = calls
+        .iter()
+        .find(|(c, _)| c == "POST checkout/sessions")
+        .unwrap();
+    assert_eq!(form["discounts[0][promotion_code]"], "promo_1");
+    assert_eq!(form["payment_method_collection"], "if_required");
+    assert_eq!(form["managed_payments[enabled]"], "false");
+    assert!(!form.contains_key("subscription_data[trial_period_days]"));
+    // Done there: free, and nothing to warn of.
+    b.set(vec![free(now_ms() + 30 * DAY_MS, "free1")]);
+    assert_eq!(b.event("subscription", "cus_1").await, 200);
+    let me = b.me(&token).await;
+    assert_eq!((&me["free"], &me["sync"]), (&json!(true), &json!("on")));
+    assert_eq!(me["delete_warning"], Value::Null);
+    assert_eq!(checkout("FRIENDS").await.0, 409);
+}
+
+#[tokio::test]
+async fn comp_gives_a_free_subscription() {
+    let b = billed().await;
+    let (account, token) = b.account().await;
+    let comp = async || admin(b.dir.path(), &b.api, &["comp", &account.email]).await;
+    // A coupon that runs out would ask for a card later.
+    b.stripe.lock().unwrap().duration = Some("once".into());
+    assert!(comp().await.unwrap_err().contains("100% off, forever"));
+    b.stripe.lock().unwrap().duration = None;
+    let out = comp().await.unwrap();
+    assert_eq!(out, format!("{} now syncs for free.\n", account.email));
+    let up = add_version(&b.server.s(&token), account.client_id, Uuid::nil()).await;
+    assert_eq!(up.status(), 200);
+    assert!(b.me(&token).await["free"].as_bool().unwrap());
+    // Again: nothing new is made.
+    b.calls();
+    assert!(comp().await.unwrap().contains("already syncs for free"));
+    let made = b.calls().iter().any(|(c, _)| c == "POST subscriptions");
+    assert!(!made);
+
+    // Never beside a subscription that is paid for.
+    b.set(vec![subscription("trialing", now_ms() + DAY_MS)]);
+    assert!(
+        comp()
+            .await
+            .unwrap_err()
+            .contains("Cancel it in Stripe first")
+    );
+    assert!(!b.calls().iter().any(|(c, _)| c == "POST subscriptions"));
+}
+
+#[tokio::test]
+async fn a_customer_made_in_the_dashboard_is_linked_once() {
+    let b = billed().await;
+    let (account, token) = b.account().await;
+    b.set(vec![free(now_ms() + 30 * DAY_MS, "free1")]);
+    for wrong in [
+        None,
+        Some("nonsense".to_string()),
+        Some(Uuid::new_v4().to_string()),
+    ] {
+        b.stripe.lock().unwrap().dash = wrong;
+        assert_eq!(b.event("subscription", "cus_dash").await, 200);
+        assert_eq!(b.me(&token).await["sync"], "never");
+    }
+    b.stripe.lock().unwrap().dash = Some(account.uid.to_string());
+    // Unreachable: Stripe sends it again.
+    b.down(Some(500));
+    assert_eq!(b.event("subscription", "cus_dash").await, 500);
+    b.down(None);
+    assert_eq!(b.event("subscription", "cus_dash").await, 200);
+    assert_eq!(b.me(&token).await["sync"], "on");
+
+    // An account that has a customer keeps it.
+    let b = billed().await;
+    let (account, token) = b
+        .subscribed(subscription("active", now_ms() + DAY_MS))
+        .await;
+    b.stripe.lock().unwrap().dash = Some(account.uid.to_string());
+    let before = b.me(&token).await;
+    b.set(vec![]);
+    assert_eq!(b.event("subscription", "cus_dash").await, 200);
+    assert_eq!(b.me(&token).await, before);
+    let now = b
+        .server
+        .db
+        .account_by_id(account.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(now.billing.customer.as_deref(), Some("cus_1"));
+}
+
+#[tokio::test]
+async fn billing_starts_only_when_nobody_would_stop_syncing() {
+    let dir = TempDir::new().unwrap();
+    let server = |on: bool, anyway: bool| {
+        let mut cfg = Config::new(dir.path().to_path_buf());
+        cfg.web_url = WEB_URL.to_string();
+        if on {
+            settings("http://127.0.0.1:9")(&mut cfg);
+            cfg.stripe.as_mut().unwrap().start_anyway = anyway;
+        }
+        VelvetServer::new(cfg).unwrap()
+    };
+    assert!(server(false, false).check_billing_start().is_ok());
+    let db =
+        velvet_server::accounts::db::Db::open(&dir.path().join("velvet-server.sqlite3")).unwrap();
+    db.create_account("ana@example.com", "x", Uuid::new_v4(), now_ms())
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let err = server(true, false).check_billing_start().unwrap_err();
+        assert!(
+            err.contains("stop syncing: 1.") && err.contains("admin comp"),
+            "{err}"
+        );
+    }
+    assert!(server(true, true).check_billing_start().is_ok());
+    // On from here: new accounts without a subscription are normal.
+    assert!(server(true, false).check_billing_start().is_ok());
+    // Off and on again asks again.
+    assert!(server(false, false).check_billing_start().is_ok());
+    assert!(server(true, false).check_billing_start().is_err());
+}
+
+#[tokio::test]
+async fn the_days_shown_are_the_emails_days() {
+    let l = lapsed().await;
+    // The server was off, so the email names a later day.
+    l.b.clock.advance(DAY * 200);
+    l.b.server.service.sweep().await;
+    let shown = l.b.me(&l.token).await["delete_on"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let shown = chrono::NaiveDate::parse_from_str(&shown, "%Y-%m-%d").unwrap();
+    let mail = l.b.mailer.sent().last().unwrap().body.clone();
+    assert!(
+        mail.contains(&shown.format("%B %-d, %Y").to_string()),
+        "{mail}"
+    );
+}
+
+#[tokio::test]
+async fn stops_soon_never_names_a_day_that_has_passed() {
+    // Paid until noon: the 33rd day after it is over 12 hours before sync stops.
+    let noon = now_ms().div_euclid(DAY_MS) * DAY_MS - DAY_MS / 2;
+    let l = lapsed_at(noon).await;
+    let named_over = noon + 33 * DAY_MS + DAY_MS / 2;
+    let wait = (named_over + DAY_MS / 24 - now_ms()) as u64;
+    l.b.clock.advance(Duration::from_millis(wait));
+    l.b.server.service.sweep().await;
+    assert_eq!(l.b.me(&l.token).await["sync"], "read_only");
+    assert!(l.subjects().is_empty());
+}
+
+#[tokio::test]
+async fn comp_and_a_checkout_at_once_leave_one_customer_and_no_page() {
+    for slow in ["/v1/customers", "/v1/subscriptions"] {
+        let b = billed().await;
+        let (account, token) = b.account().await;
+        {
+            let mut s = b.stripe.lock().unwrap();
+            s.many = true;
+            s.slow = Some(slow.into());
+        }
+        let args = ["comp", account.email.as_str()];
+        let (out, page) = tokio::join!(admin(b.dir.path(), &b.api, &args), async {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            b.checkout(&token, "month").await
+        });
+        assert!(out.unwrap().contains("now syncs for free"));
+        assert!([200, 409].contains(&page.0), "{page:?}");
+        let calls = b.calls();
+        let made = calls
+            .iter()
+            .find(|(c, _)| c == "POST subscriptions")
+            .unwrap();
+        let now = b
+            .server
+            .db
+            .account_by_id(account.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(now.billing.customer.as_ref(), Some(&made.1["customer"]));
+        assert!(b.stripe.lock().unwrap().open_pages.is_empty(), "{slow}");
+    }
+}
+
+#[tokio::test]
+async fn after_billing_was_off_a_deletion_needs_a_new_email() {
+    let l = lapsed().await;
+    l.pass(88).await;
+    assert_eq!(l.subjects().last().unwrap(), DELETED_SOON);
+    let start = async |on: bool, anyway: bool| {
+        let (clock, mailer, api) = (l.b.clock.clone(), l.b.mailer.clone(), l.b.api.clone());
+        let build = move |cfg| VelvetServer::with_mailer(cfg, mailer, clock).unwrap();
+        let tweak = move |cfg: &mut Config| {
+            settings(&api)(cfg);
+            match on {
+                true => cfg.stripe.as_mut().unwrap().start_anyway = anyway,
+                false => cfg.stripe = None,
+            }
+        };
+        TestServer::start_built(l.b.dir.path(), tweak, build).await
+    };
+    let off = start(false, false).await;
+    off.service.check_billing_start().unwrap();
+    l.b.clock.advance(DAY * 100);
+    let up = add_version(&off.s(&l.token), l.account.client_id, l.last).await;
+    assert_eq!(up.status(), 200);
+
+    // It would stop syncing, so the switch is refused.
+    let refused = start(true, false).await.service.check_billing_start();
+    assert!(refused.unwrap_err().contains("stop syncing: 1."));
+    let on = start(true, true).await;
+    on.service.check_billing_start().unwrap();
+    let before = l.subjects().len();
+    on.service.sweep().await;
+    assert!(l.kept());
+    assert_eq!(l.subjects()[before..], [DELETED_SOON]);
+    for _ in 0..6 {
+        l.b.clock.advance(DAY);
+        on.service.sweep().await;
+    }
+    assert!(l.kept());
+    for _ in 0..4 {
+        l.b.clock.advance(DAY);
+        on.service.sweep().await;
+    }
+    assert!(!l.kept());
+    // The record of the first email stays.
+    let kinds = l.b.server.db.billing_notices(l.account.id).await.unwrap();
+    let of = |k: &str| kinds.iter().filter(|(kind, _)| kind.starts_with(k)).count();
+    assert_eq!((of("delete_soon"), of("consent")), (2, 1));
+}
+
+#[tokio::test]
+async fn signing_out_while_the_checkout_request_arrives_refuses_it() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let b = billed().await;
+    let (_, token) = b.account().await;
+    let body = json!({ "interval": "month", "consent": "I agree." }).to_string();
+    let base = reqwest::Url::parse(&b.server.base).unwrap();
+    let addr = (base.host_str().unwrap(), base.port().unwrap());
+    let mut conn = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "POST {}/account/api/billing/checkout HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\
+         Authorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",
+        base.path().trim_end_matches('/'),
+        body.len()
+    );
+    conn.write_all(head.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let out = call(&b.server, "POST", "logout", Some(&token), Value::Null).await;
+    assert_eq!(out.0, 204);
+    conn.write_all(body.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    conn.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    assert!(b.calls().is_empty());
 }
