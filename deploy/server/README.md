@@ -50,6 +50,11 @@ turn it on together (some of them is a start-up error), and it needs `SMTP_URL` 
 | `STRIPE_TRIAL_DAYS`     | `14`    | Length of the free trial, once per account, with a card; `0` for none. |
 | `REFUND_DAYS`           | `14`    | Days after their first payment in which people can ask for it back. Refunds are made by hand; this is what the texts say. |
 | `REFUND_POLICY_URL`     | unset   | Linked from the texts about refunds. |
+| `RENEWAL_GRACE_HOURS`   | `72`    | Sync stays on this long after the paid date. The days below count from its end. |
+| `LAPSE_SYNC_OFF_DAYS`   | `30`    | Until then devices can read but not upload; then sync is off. |
+| `LAPSE_DELETE_DAYS`     | `90`    | Then the server's copy of the tasks is deleted. The account stays. |
+| `LAPSE_WARN_DAYS`       | `7`     | An email goes out this long before each of the two. Nothing is deleted without it. |
+| `YEARLY_REMINDER_DAYS`  | `40`    | An email goes out this long before a yearly renewal. |
 | `STRIPE_FREE_COUPON`    | unset   | A subscription with this coupon counts as a free account. |
 
 The wording itself is in `crates/velvet-server/src/billing/text.rs`. If the website has terms, keep
@@ -161,12 +166,15 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged (by the hourly sweep if that fails or the server stops first). |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
 | `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. With billing on, its subscription is cancelled at once first; if that fails, `502 billing_unavailable` and nothing is deleted. An email then says so, and whether a refund is still possible. |
-| `POST billing/checkout` | device            | `{interval}` (`month` or `year`) → `{url}`: Stripe's page for a new subscription. `409 already_subscribed` while one is running. |
+| `POST billing/checkout` | device            | `{interval, consent}` (`month` or `year`, and the text the person agreed to, which is recorded) → `{url}`: Stripe's page for a new subscription. `409 already_subscribed` while one is running. |
 | `POST billing/portal`  | device            | `{url}`: Stripe's page to manage the subscription. `409 no_subscription` for an account that never had one. |
 
 The `billing` routes are there only with billing on. Then `info` has `"billing": true`, and `me` has
-`"billing": {status, interval, free, ends, paid_until, trial_used, delete_warning, refund_policy}`, as Stripe last answered:
-`status` is `none` or Stripe's own, and `paid_until` is in milliseconds. `delete_warning` is the
+`"billing": {status, interval, free, ends, paid_until, trial_used, sync, sync_message, sync_off_at, delete_at,
+delete_warning, refund_policy}`, as Stripe last answered:
+`status` is `none` or Stripe's own, and `paid_until` is in milliseconds. `sync` is `never`
+(no subscription yet), `on`, `read_only` or `off`, and `sync_message` the sentence to show for it. A
+refused sync answers `402 subscription_required` or `402 subscription_lapsed`. `delete_warning` is the
 sentence to show before the account is deleted (`null` for none). The server asks Stripe
 again when a webhook comes, once a day, and on `admin billing-refresh`; a webhook's own content is
 never used. `502 billing_unavailable` when Stripe can't be reached.

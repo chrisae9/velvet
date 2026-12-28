@@ -130,6 +130,18 @@ const BILLING_SCHEMA: &str = "
     ALTER TABLE accounts ADD COLUMN first_paid_ms INTEGER;
     ALTER TABLE accounts ADD COLUMN trial_used INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE accounts ADD COLUMN billing_checked_ms INTEGER;
+    ALTER TABLE accounts ADD COLUMN data_deleted_ms INTEGER;
+    -- What people were told and what they agreed to, word for word. `for_ms` is
+    -- the paid date a notice is about, or when a consent was given.
+    CREATE TABLE billing_notices (
+        id         INTEGER PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        kind       TEXT NOT NULL,
+        for_ms     INTEGER NOT NULL,
+        text       TEXT NOT NULL,
+        created_ms INTEGER NOT NULL,
+        UNIQUE (account_id, kind, for_ms)
+    );
     CREATE UNIQUE INDEX accounts_stripe_customer ON accounts (stripe_customer);
 ";
 
@@ -157,6 +169,8 @@ pub struct Account {
     pub disabled: bool,
     pub created_ms: i64,
     pub billing: Billing,
+    /// When the synced copy was last deleted for not paying.
+    pub data_deleted_ms: Option<i64>,
 }
 
 /// What an account has paid for. Written only from Stripe's answers
@@ -197,6 +211,7 @@ impl std::fmt::Debug for Account {
             .field("disabled", &self.disabled)
             .field("created_ms", &self.created_ms)
             .field("billing", &self.billing)
+            .field("data_deleted_ms", &self.data_deleted_ms)
             .finish()
     }
 }
@@ -366,9 +381,10 @@ const ACCOUNT: &str = "a.id, a.email, a.email_verified, a.password_hash, a.clien
                        a.key_format, a.disabled, a.created_ms, a.uid, \
                        a.stripe_customer, a.stripe_subscription, a.stripe_status, \
                        a.billing_interval, a.billing_free, a.billing_ends, a.paid_until_ms, \
-                       a.trial_used, a.billing_checked_ms, a.first_paid_ms";
+                       a.trial_used, a.billing_checked_ms, a.first_paid_ms, \
+                       a.data_deleted_ms";
 /// Columns read by [`account_row`].
-const ACCOUNT_COLS: usize = 19;
+const ACCOUNT_COLS: usize = 20;
 
 /// What [`Db::delete_dead_rows`] deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,6 +433,7 @@ fn account_row(r: &Row<'_>, at: usize) -> rusqlite::Result<Account> {
             checked_ms: r.get(at + 17)?,
             first_paid_ms: r.get(at + 18)?,
         },
+        data_deleted_ms: r.get(at + 19)?,
     })
 }
 
@@ -481,6 +498,7 @@ fn insert_account(
             created_ms: now_ms,
             uid,
             billing: Billing::default(),
+            data_deleted_ms: None,
         }),
     }
 }
@@ -1532,6 +1550,62 @@ impl Db {
                 ],
             )?;
             Ok(())
+        })
+        .await
+    }
+
+    pub async fn set_data_deleted(&self, id: i64, now_ms: i64) -> Result<bool> {
+        self.set_account(id, "data_deleted_ms", now_ms).await
+    }
+
+    /// When the account got the notice `kind` about `for_ms`.
+    pub async fn billing_notice(
+        &self,
+        account_id: i64,
+        kind: &'static str,
+        for_ms: i64,
+    ) -> Result<Option<i64>> {
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT created_ms FROM billing_notices
+                     WHERE account_id = ?1 AND kind = ?2 AND for_ms = ?3",
+                    params![account_id, kind, for_ms],
+                    |r| r.get(0),
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    /// Records a notice or a consent; the first one of a kind and time stays.
+    pub async fn add_billing_notice(
+        &self,
+        account_id: i64,
+        kind: &'static str,
+        for_ms: i64,
+        text: String,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.run(move |conn| {
+            conn.execute(
+                "INSERT INTO billing_notices (account_id, kind, for_ms, text, created_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+                params![account_id, kind, for_ms, text, now_ms],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The account's notices and consents as (kind, text), oldest first.
+    pub async fn billing_notices(&self, account_id: i64) -> Result<Vec<(String, String)>> {
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT kind, text FROM billing_notices WHERE account_id = ?1 ORDER BY id",
+            )?;
+            let rows = stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .await
     }

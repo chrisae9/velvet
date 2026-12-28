@@ -9,6 +9,7 @@
 //! ([`refresh_due`]), so a lost webhook is made up for. When Stripe can't be
 //! reached, the last answer stays.
 
+mod lapse;
 pub(crate) mod stripe;
 mod text;
 
@@ -30,6 +31,7 @@ use crate::accounts::db::{Account, Billing, DbError};
 use crate::config::StripeConfig;
 use crate::gate::json_response;
 use crate::locks::ClientLocks;
+pub(crate) use lapse::Stage;
 use stripe::{Client, StripeError};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -266,13 +268,24 @@ pub(crate) async fn refresh_due(
     Ok((asked, failed))
 }
 
-/// The sweeper's daily check.
+/// Whether `account` has paid for syncing. Always, with billing off.
+pub(crate) fn stage(state: &AppState, account: &Account) -> Stage {
+    match &state.billing {
+        Some(service) => lapse::stage(&service.cfg, &account.billing, state.now_ms()),
+        None => Stage::On,
+    }
+}
+
+/// The sweeper's part: the daily check, then the emails and deletions that are due.
 pub(crate) async fn sweep(state: &AppState) {
     let Some(service) = &state.billing else {
         return;
     };
     if let Err(e) = refresh_due(state, service, state.now_ms() - DAY_MS).await {
-        warn!(error = %e, "billing: the daily check stopped; it goes on next hour");
+        return warn!(error = %e, "billing: the daily check stopped; it goes on next hour");
+    }
+    if let Err(e) = lapse::sweep(state, service).await {
+        warn!(error = %e, "billing: the notices stopped; they go on next hour");
     }
 }
 
@@ -371,6 +384,8 @@ async fn cancel_all(service: &Service, customer: &str) -> Result<(), StripeError
 /// `billing` in the account API's `me`; `None` with billing off.
 pub(crate) fn shown(state: &AppState, b: &Billing) -> Option<Value> {
     let cfg = &state.billing.as_ref()?.cfg;
+    let stage = lapse::stage(cfg, b, state.now_ms());
+    let times = lapse::times(cfg, b);
     let warning =
         text::deletion(cfg, b, state.now_ms()).map(|what| text::delete_warning(cfg, what));
     Some(json!({
@@ -380,6 +395,10 @@ pub(crate) fn shown(state: &AppState, b: &Billing) -> Option<Value> {
         "ends": b.ends,
         "paid_until": b.paid_until_ms,
         "trial_used": b.trial_used,
+        "sync": stage.as_str(),
+        "sync_message": text::sync_message(stage),
+        "sync_off_at": times.map(|t| t.sync_off),
+        "delete_at": times.map(|t| t.delete),
         "delete_warning": warning,
         "refund_policy": cfg.refund_policy_url,
     }))
@@ -388,6 +407,8 @@ pub(crate) fn shown(state: &AppState, b: &Billing) -> Option<Value> {
 #[derive(Deserialize)]
 struct CheckoutBody {
     interval: Interval,
+    /// What the person agreed to, as they read it.
+    consent: String,
 }
 
 #[derive(Deserialize)]
@@ -426,9 +447,9 @@ fn page(answer: &Value) -> ApiResult {
     }
 }
 
-/// `POST billing/checkout {interval}` -> `{url}`, from a device: Stripe's page
+/// `POST billing/checkout {interval, consent}` -> `{url}`, from a device: Stripe's page
 /// for a new subscription, with a free trial if the account never had one.
-/// `409 already_subscribed` while one is running.
+/// `409 already_subscribed` while one is running. Records the consent.
 pub(crate) async fn checkout(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -436,7 +457,10 @@ pub(crate) async fn checkout(
 ) -> ApiResult {
     let service = service(&state)?;
     let (_guard, mut account) = begin(&state, service, &headers).await?;
-    let CheckoutBody { interval } = read_json(body).await?;
+    let CheckoutBody { interval, consent } = read_json(body).await?;
+    if consent.trim().is_empty() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
+    }
     let customer = match account.billing.customer.clone() {
         Some(customer) => {
             close_pages(service, &customer)
@@ -470,6 +494,11 @@ pub(crate) async fn checkout(
     if account.billing.status.as_deref().is_some_and(is_running) {
         return Err(ApiError::new(StatusCode::CONFLICT, "already_subscribed"));
     }
+    let now = state.now_ms();
+    state
+        .db
+        .add_billing_notice(account.id, "consent", now, consent, now)
+        .await?;
     let web = &state.cfg.web_url;
     let (done, cancelled) = (
         format!("{web}/#/billing/done"),

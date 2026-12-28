@@ -11,18 +11,19 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
-use common::{TestServer, WEB_URL, now_ms, serve};
+use common::{TestServer, WEB_URL, add_version, now_ms, serve, version_id};
 use ring::hmac;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 use velvet_server::accounts::db::{Account, SessionKind};
 use velvet_server::accounts::scopes::Scopes;
-use velvet_server::mail::MemoryMailer;
+use velvet_server::mail::{Mail, Mailer, MemoryMailer};
 use velvet_server::{Config, ManualClock, SignupMode, StripeConfig, VelvetServer};
 
 const PASSWORD: &str = "correct horse";
 const SECRET: &str = "whsec_test";
+const DAY_MS: i64 = 86_400_000;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What the fake Stripe holds, and the calls it got.
@@ -141,6 +142,11 @@ fn settings(api: &str) -> impl FnOnce(&mut Config) + use<> {
             refund_days: 14,
             support_email: "help@example.com".into(),
             refund_policy_url: Some("https://example.com/refunds".into()),
+            grace_hours: 72,
+            sync_off_days: 30,
+            delete_days: 90,
+            warn_days: 7,
+            yearly_reminder_days: 40,
             api,
         });
     }
@@ -195,7 +201,7 @@ impl Billed {
     }
 
     async fn checkout(&self, token: &str, interval: &str) -> (u16, Value) {
-        let body = json!({ "interval": interval });
+        let body = json!({ "interval": interval, "consent": "I agree." });
         call(&self.server, "POST", "billing/checkout", Some(token), body).await
     }
 
@@ -387,7 +393,7 @@ async fn who_may_open_the_pages() {
         .unwrap();
     for (token, wanted) in [(None, 401), (Some(agent.as_str()), 403)] {
         for path in ["billing/checkout", "billing/portal"] {
-            let body = json!({ "interval": "month" });
+            let body = json!({ "interval": "month", "consent": "I agree." });
             assert_eq!(call(&b.server, "POST", path, token, body).await.0, wanted);
         }
     }
@@ -398,6 +404,17 @@ async fn who_may_open_the_pages() {
     );
     b.server.db.set_verified(account.id, true).await.unwrap();
     assert_eq!(b.checkout(&token, "week").await.0, 400);
+    for body in [
+        json!({ "interval": "month" }),
+        json!({ "interval": "month", "consent": " " }),
+    ] {
+        assert_eq!(
+            call(&b.server, "POST", "billing/checkout", Some(&token), body)
+                .await
+                .0,
+            400
+        );
+    }
     assert!(b.calls().is_empty());
 
     b.checkout(&token, "month").await;
@@ -432,6 +449,8 @@ async fn a_webhook_only_makes_the_server_ask() {
         me,
         json!({ "status": "active", "interval": "month", "free": false, "ends": false,
                 "paid_until": until, "trial_used": false,
+                "sync": "on", "sync_message": null,
+                "sync_off_at": until + 33 * DAY_MS, "delete_at": until + 93 * DAY_MS,
                 "delete_warning": "This also cancels your subscription now.",
                 "refund_policy": "https://example.com/refunds" })
     );
@@ -730,4 +749,343 @@ async fn without_billing_nothing_shows() {
     assert_eq!(hook.send().await.unwrap().status(), 404);
     let body = json!({ "password": PASSWORD });
     assert_eq!(call(&s, "POST", "delete", token, body).await.0, 204);
+}
+
+/// A mailer that can be out of order.
+#[derive(Default)]
+struct Flaky {
+    inner: MemoryMailer,
+    broken: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl Mailer for Flaky {
+    async fn send(&self, to: &str, subject: &str, body: &str) -> anyhow::Result<()> {
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("no mail server");
+        }
+        self.inner.send(to, subject, body).await
+    }
+}
+
+/// An account that synced, whose subscription ended now.
+struct Lapsed {
+    b: Billed,
+    account: Account,
+    token: String,
+    last: Uuid,
+}
+
+const PAUSED: &str = "Velvet sync is paused";
+const STOPS_SOON: &str = "Velvet sync stops soon";
+const STOPPED: &str = "Velvet sync has stopped";
+const DELETED_SOON: &str = "Your synced tasks will be deleted soon";
+const DELETED: &str = "Your synced tasks are deleted";
+
+async fn lapsed() -> Lapsed {
+    let b = billed().await;
+    let until = now_ms();
+    let (account, token) = b.subscribed(subscription("active", until)).await;
+    let up = add_version(&b.server.s(&token), account.client_id, Uuid::nil()).await;
+    assert_eq!(up.status(), 200);
+    let last = version_id(&up);
+    let mut ended = subscription("canceled", until);
+    ended["ended_at"] = json!(until / 1000);
+    b.set(vec![ended]);
+    assert_eq!(b.event("subscription", "cus_1").await, 200);
+    Lapsed {
+        b,
+        account,
+        token,
+        last,
+    }
+}
+
+impl Lapsed {
+    /// Lets `days` pass with the sweeper running, twice a day.
+    async fn pass(&self, days: u32) {
+        for _ in 0..days * 2 {
+            self.b.clock.advance(DAY / 2);
+            self.b.server.service.sweep().await;
+        }
+    }
+
+    /// The status and error of a read and of a write.
+    async fn sync(&self) -> [(u16, String); 2] {
+        let url = self.b.server.s(&self.token);
+        let read = reqwest::Client::new()
+            .get(format!("{url}/v1/client/latest-version-id"))
+            .header("X-Client-Id", self.account.client_id.to_string())
+            .send();
+        let write = add_version(&url, self.account.client_id, self.last).await;
+        let mut out = Vec::new();
+        for resp in [read.await.unwrap(), write] {
+            let status = resp.status().as_u16();
+            let body: Value =
+                serde_json::from_slice(&resp.bytes().await.unwrap()).unwrap_or(Value::Null);
+            out.push((status, body["error"].as_str().unwrap_or("").to_string()));
+        }
+        out.try_into().unwrap()
+    }
+
+    /// Whether the server still has the uploaded copy.
+    fn kept(&self) -> bool {
+        let db = self.b.dir.path().join("taskchampion-sync-server.sqlite3");
+        let conn = rusqlite::Connection::open(db).unwrap();
+        let sql = "SELECT COUNT(*) FROM versions";
+        conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap() > 0
+    }
+
+    fn subjects(&self) -> Vec<String> {
+        subjects(&self.b.mailer.sent())
+    }
+
+    fn renew(&self) {
+        // Stripe has it; no webhook has come.
+        let mut sub = subscription("active", now_ms() + 400 * DAY_MS);
+        sub["id"] = json!("sub_2");
+        self.b.set(vec![sub]);
+    }
+}
+
+/// The billing emails' subjects.
+fn subjects(sent: &[Mail]) -> Vec<String> {
+    let billing = sent.iter().filter(|m| !m.subject.starts_with("Confirm"));
+    billing.map(|m| m.subject.clone()).collect()
+}
+
+fn ok() -> (u16, String) {
+    (200, String::new())
+}
+
+fn no(code: &str) -> (u16, String) {
+    (402, code.into())
+}
+
+#[tokio::test]
+async fn sync_needs_a_subscription() {
+    let b = billed().await;
+    let (account, token) = b.account().await;
+    let up = add_version(&b.server.s(&token), account.client_id, Uuid::nil()).await;
+    assert_eq!(up.status(), 402);
+    let me = b.me(&token).await;
+    assert_eq!(
+        (&me["sync"], &me["sync_off_at"]),
+        (&json!("never"), &Value::Null)
+    );
+    // Without a subscription there is never anything to send or to delete.
+    b.clock.advance(DAY * 200);
+    b.server.service.sweep().await;
+    assert!(subjects(&b.mailer.sent()).is_empty());
+}
+
+#[tokio::test]
+async fn after_the_end_come_the_stages_and_their_emails() {
+    let l = lapsed().await;
+    let stage = async || l.b.me(&l.token).await["sync"].as_str().unwrap().to_string();
+    assert_eq!(l.sync().await[0], ok());
+    l.pass(2).await;
+    assert_eq!(stage().await, "on");
+    assert!(l.subjects().is_empty());
+    l.pass(2).await;
+    assert_eq!(stage().await, "read_only");
+    assert_eq!(l.sync().await, [ok(), no("subscription_lapsed")]);
+    assert_eq!(l.subjects(), [PAUSED]);
+    l.pass(21).await;
+    assert_eq!(l.subjects(), [PAUSED]);
+    l.pass(2).await;
+    assert_eq!(l.subjects(), [PAUSED, STOPS_SOON]);
+    assert_eq!(l.sync().await[0], ok());
+    l.pass(7).await;
+    assert_eq!(stage().await, "off");
+    let off = no("subscription_lapsed");
+    assert_eq!(l.sync().await, [off.clone(), off]);
+    l.pass(51).await;
+    assert_eq!(l.subjects(), [PAUSED, STOPS_SOON, STOPPED]);
+    l.pass(2).await;
+    assert_eq!(l.subjects().last().unwrap(), DELETED_SOON);
+    l.pass(5).await;
+    assert!(l.kept());
+    l.pass(2).await;
+    assert!(!l.kept());
+    l.pass(30).await;
+    let all = [PAUSED, STOPS_SOON, STOPPED, DELETED_SOON, DELETED];
+    assert_eq!(l.subjects(), all);
+
+    // Each is on record as it was sent, after the consent.
+    let kept = l.b.server.db.billing_notices(l.account.id).await.unwrap();
+    assert_eq!(kept[0], ("consent".into(), "I agree.".into()));
+    for ((_, text), mail) in kept[1..]
+        .iter()
+        .zip(l.b.mailer.sent().iter().rev().take(5).rev())
+    {
+        assert_eq!(*text, format!("{}\n\n{}", mail.subject, mail.body));
+        assert!(mail.body.contains("http://web.test/#/billing"));
+    }
+
+    // Coming back: same account, same client id, from an empty history.
+    l.renew();
+    l.b.clock.advance(DAY);
+    l.b.server.service.sweep().await;
+    assert_eq!(stage().await, "on");
+    let up = add_version(&l.b.server.s(&l.token), l.account.client_id, Uuid::nil()).await;
+    assert_eq!(up.status(), 200);
+    l.pass(5).await;
+    assert!(l.kept());
+}
+
+#[tokio::test]
+async fn a_renewal_in_the_last_moment_keeps_the_copy() {
+    let l = lapsed().await;
+    l.pass(92).await;
+    assert_eq!(l.subjects().last().unwrap(), DELETED_SOON);
+    // Paid, but the webhook was lost and the daily check was an hour ago.
+    let mut asked =
+        l.b.server
+            .db
+            .account_by_id(l.account.id)
+            .await
+            .unwrap()
+            .unwrap();
+    l.b.clock.advance(DAY * 2);
+    asked.billing.checked_ms = Some(now_ms() + 94 * DAY_MS);
+    l.b.server
+        .db
+        .set_billing(asked.id, asked.billing)
+        .await
+        .unwrap();
+    l.renew();
+    l.b.server.service.sweep().await;
+    assert!(l.kept());
+    assert_eq!(l.sync().await, [ok(), ok()]);
+    assert_eq!(l.subjects().last().unwrap(), DELETED_SOON);
+}
+
+#[tokio::test]
+async fn a_failed_deletion_never_hits_a_returned_account() {
+    let l = lapsed().await;
+    l.pass(92).await;
+    l.b.server.service.fail_next_purges(1);
+    l.b.clock.advance(DAY * 2);
+    l.b.server.service.sweep().await;
+    assert!(l.kept());
+    assert_ne!(l.subjects().last().unwrap(), DELETED);
+    // They renew before the next try.
+    l.renew();
+    assert!(l.b.server.db.pending_purges().await.unwrap().is_empty());
+    l.pass(10).await;
+    assert!(l.kept());
+    assert_eq!(l.sync().await, [ok(), ok()]);
+
+    // Without a renewal, the next try does it.
+    let l = lapsed().await;
+    l.pass(92).await;
+    l.b.server.service.fail_next_purges(1);
+    l.pass(3).await;
+    assert!(!l.kept());
+    assert_eq!(l.subjects().last().unwrap(), DELETED);
+}
+
+#[tokio::test]
+async fn nothing_is_sent_or_deleted_without_stripes_answer() {
+    let l = lapsed().await;
+    l.pass(92).await;
+    let before = l.subjects();
+    for down in [401, 404, 500] {
+        l.b.down(Some(down));
+        l.pass(5).await;
+        assert!(l.kept(), "{down}");
+        assert_eq!(l.subjects(), before);
+    }
+    // Stripe still tries to collect.
+    l.b.down(None);
+    l.b.set(vec![subscription("past_due", now_ms() + DAY_MS)]);
+    l.pass(5).await;
+    assert!(l.kept());
+}
+
+#[tokio::test]
+async fn after_a_long_outage_the_email_still_comes_a_week_before() {
+    let l = lapsed().await;
+    l.b.clock.advance(DAY * 200);
+    l.b.server.service.sweep().await;
+    // One email, not all that were missed.
+    assert_eq!(l.subjects(), [DELETED_SOON]);
+    l.pass(6).await;
+    assert!(l.kept());
+    l.pass(2).await;
+    assert!(!l.kept());
+}
+
+#[tokio::test]
+async fn an_email_that_cant_be_sent_holds_the_deletion() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let stripe = Stripe::default();
+    let addr = serve(Router::new().fallback(fake).with_state(stripe.clone())).await;
+    let clock = Arc::new(ManualClock::default());
+    let mailer = Arc::new(Flaky::default());
+    let dir = TempDir::new().unwrap();
+    let (c, m) = (clock.clone(), mailer.clone());
+    let build = move |cfg| VelvetServer::with_mailer(cfg, m, c).unwrap();
+    let api = format!("http://{addr}");
+    let server = TestServer::start_built(dir.path(), settings(&api), build).await;
+    let l = {
+        let b = Billed {
+            server,
+            stripe,
+            clock,
+            mailer: Arc::default(),
+            dir,
+            api,
+        };
+        let (account, token) = b.subscribed(subscription("active", now_ms())).await;
+        let up = add_version(&b.server.s(&token), account.client_id, Uuid::nil()).await;
+        let last = version_id(&up);
+        let mut ended = subscription("canceled", now_ms());
+        ended["ended_at"] = json!(now_ms() / 1000);
+        b.set(vec![ended]);
+        Lapsed {
+            b,
+            account,
+            token,
+            last,
+        }
+    };
+    mailer.broken.store(true, SeqCst);
+    l.pass(120).await;
+    assert!(l.kept());
+    mailer.broken.store(false, SeqCst);
+    l.pass(6).await;
+    assert!(l.kept());
+    assert_eq!(subjects(&mailer.inner.sent()), [DELETED_SOON]);
+    l.pass(2).await;
+    assert!(!l.kept());
+}
+
+#[tokio::test]
+async fn a_yearly_renewal_is_announced_once() {
+    let b = billed().await;
+    let mut yearly = subscription("active", now_ms() + 60 * DAY_MS);
+    yearly["items"]["data"][0]["price"]["recurring"]["interval"] = json!("year");
+    b.subscribed(yearly.clone()).await;
+    let sweep_after = async |days: u32| {
+        b.clock.advance(DAY * days);
+        b.server.service.sweep().await;
+        subjects(&b.mailer.sent()).len()
+    };
+    assert_eq!(sweep_after(19).await, 0);
+    assert_eq!(sweep_after(2).await, 1);
+    assert_eq!(sweep_after(20).await, 1);
+    // Cancelled, free and monthly ones aren't announced.
+    let mut ends = yearly.clone();
+    ends["cancel_at_period_end"] = json!(true);
+    let mut free = yearly;
+    free["discounts"] = json!([{ "source": { "type": "coupon", "coupon": "free1" } }]);
+    for sub in [ends, free, subscription("active", now_ms() + 60 * DAY_MS)] {
+        let b = billed().await;
+        b.subscribed(sub).await;
+        b.clock.advance(DAY * 30);
+        b.server.service.sweep().await;
+        assert!(subjects(&b.mailer.sent()).is_empty());
+    }
 }

@@ -1,6 +1,6 @@
 //! Every sentence people read about billing, with its day counts and
 //! addresses from the settings ([`StripeConfig`]). The apps show
-//! [`delete_warning`] as it is, so a change here needs no new app version.
+//! [`delete_warning`] and [`sync_message`] as they are, so a change here needs no new app version.
 //!
 //! The website says the same in its terms and refund policy
 //! (`apps/site/src/policy.ts`): change both together.
@@ -8,6 +8,7 @@
 use chrono::{DateTime, Utc};
 
 use super::is_running;
+use super::lapse::{Notice, Stage, Times};
 use crate::accounts::db::Billing;
 use crate::config::StripeConfig;
 
@@ -95,6 +96,85 @@ pub(crate) fn deleted_mail(cfg: &StripeConfig, what: Deletion) -> (&'static str,
     )
 }
 
+/// Shown in the apps while sync doesn't work fully.
+pub(crate) fn sync_message(stage: Stage) -> Option<&'static str> {
+    match stage {
+        Stage::On => None,
+        Stage::Never => Some("Subscribe to sync your tasks between devices."),
+        Stage::ReadOnly | Stage::Off => {
+            Some("Sync is paused. Changes stay on this device until you renew.")
+        }
+    }
+}
+
+/// Subject and body of the email `notice`.
+pub(crate) fn notice_mail(
+    cfg: &StripeConfig,
+    web_url: &str,
+    notice: Notice,
+    b: &Billing,
+    t: Times,
+) -> (&'static str, String) {
+    let link = format!("{web_url}/#/billing");
+    let paid_until = date(b.paid_until_ms.unwrap_or_default());
+    let (off, delete) = (date(t.sync_off), date(t.delete));
+    let why = match b.status.as_deref() {
+        Some(s) if is_running(s) => "Your last payment didn't go through",
+        _ if b.first_paid_ms.is_none() && b.trial_used => "Your free trial has ended",
+        _ => "Your subscription has ended",
+    };
+    let (subject, text) = match notice {
+        Notice::YearlyReminder => (
+            "Your Velvet subscription renews soon",
+            format!(
+                "Your yearly subscription renews on {paid_until}, and you'll be charged then.\n\n\
+                 To see the price, change your plan or cancel: {link}"
+            ),
+        ),
+        Notice::ReadOnly => (
+            "Velvet sync is paused",
+            format!(
+                "{why}, so new changes no longer sync between your devices. Your tasks stay on \
+                 each device, and you can keep using them.\n\n\
+                 Renew by {off} to keep sync from stopping completely: {link}"
+            ),
+        ),
+        Notice::SyncOffSoon => (
+            "Velvet sync stops soon",
+            format!(
+                "Your devices stop syncing completely on {off}. Your tasks stay on each \
+                 device.\n\nTo keep syncing, renew: {link}"
+            ),
+        ),
+        Notice::SyncOff => (
+            "Velvet sync has stopped",
+            format!(
+                "Your devices no longer sync. Your tasks stay on each device.\n\n\
+                 We keep the server's copy of your tasks until {delete}. To sync again, renew: \
+                 {link}"
+            ),
+        ),
+        Notice::DeleteSoon => (
+            "Your synced tasks will be deleted soon",
+            format!(
+                "We delete the server's copy of your tasks on {delete}. The tasks on your devices \
+                 stay.\n\nIf you no longer have a device with your tasks, renew before then to \
+                 get them back: {link}"
+            ),
+        ),
+        Notice::Deleted => (
+            "Your synced tasks are deleted",
+            format!(
+                "We deleted the server's copy of your tasks. The tasks on your devices stay, and \
+                 so does your account.\n\n\
+                 If you renew, your devices upload their tasks again: {link}"
+            ),
+        ),
+    };
+    let support = &cfg.support_email;
+    (subject, format!("{text}\n\nQuestions: {support}\n"))
+}
+
 /// `January 11, 2027`, in UTC.
 fn date(ms: i64) -> String {
     DateTime::<Utc>::from_timestamp_millis(ms)
@@ -118,6 +198,11 @@ mod tests {
             refund_days,
             support_email: "help@example.com".into(),
             refund_policy_url: Some("https://example.com/refunds".into()),
+            grace_hours: 72,
+            sync_off_days: 30,
+            delete_days: 90,
+            warn_days: 7,
+            yearly_reminder_days: 40,
             api: String::new(),
         }
     }
