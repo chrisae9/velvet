@@ -261,10 +261,10 @@ Each exits 0, or 1 with the error on stderr.
 
 Do this while the server still runs without billing, so that nobody's sync stops:
 
-1. Put the settings in the environment file, but don't restart the server.
+1. Add the settings to the service's environment in your compose file, but don't restart the server.
 2. For each account that should sync for free (`run` starts a container of its own, with the new
    settings):
-   `docker compose run --rm velvet-server velvet-server admin comp <email>`
+   `docker compose run --rm velvet-server admin comp <email>`
 3. `docker compose up -d`. If accounts would still stop syncing, the server says how many and doesn't
    start.
 
@@ -272,8 +272,9 @@ If billing was on before, run `admin billing-refresh` the same way first: people
 Emails about a lapse count from here again, and nothing is deleted before a new one went out.
 
 **Free accounts from Stripe's dashboard:** make a customer whose metadata has `velvet_account` set to
-the ACCOUNT ID from `list`, then a subscription with the coupon. The webhook links them. An account that
-already has a customer ignores a second one; use `comp` for it.
+the ACCOUNT ID from `list`, then a subscription with the coupon. The webhook links them; if it gets
+lost, send it again from Stripe. An account that already has a customer ignores a second one; use
+`comp` for it.
 
 The webhook's address is `<server>/billing/webhook`. It needs these events: `checkout.session.completed`,
 `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,

@@ -647,7 +647,7 @@ impl Db {
             return Ok(0);
         }
         let without: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM accounts WHERE COALESCE(paid_until_ms, 0) < ?1",
+            "SELECT COUNT(*) FROM accounts WHERE disabled = 0 AND COALESCE(paid_until_ms, 0) < ?1",
             [paid_ms],
             |r| r.get(0),
         )?;

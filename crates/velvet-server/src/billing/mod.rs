@@ -116,7 +116,9 @@ fn paid_until(sub: &Value, old: &Billing) -> Option<i64> {
         time(&item["current_period_end"]),
     );
     let same = old.subscription.as_deref() == sub["id"].as_str();
-    let paid_before = old.paid_until_ms.filter(|_| same);
+    // Last seen running, it may have renewed since: that date is only old.
+    let paying = matches!(old.status.as_deref(), Some("trialing" | "active"));
+    let paid_before = old.paid_until_ms.filter(|_| same && !paying);
     let earliest = |at: Option<i64>| match (at, paid_before) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -931,6 +933,15 @@ mod tests {
         );
         let ended = sub("s", "canceled", json!({ "ended_at": 1700 }));
         assert_eq!(after(&old, vec![ended]).paid_until_ms, Some(400_000));
+        // Last seen active, it may have been paid for many periods since.
+        let seen_active = Billing {
+            status: Some("active".into()),
+            ..old.clone()
+        };
+        for (status, paid) in [("canceled", 1_700_000), ("past_due", 1_000_000)] {
+            let now = sub("s", status, json!({ "ended_at": 1700 }));
+            assert_eq!(after(&seen_active, vec![now]).paid_until_ms, Some(paid));
+        }
         // Paid again, or another subscription.
         assert_eq!(
             after(&old, vec![sub("s", "active", json!({}))]).paid_until_ms,
