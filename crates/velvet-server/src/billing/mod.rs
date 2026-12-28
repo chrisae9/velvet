@@ -166,24 +166,24 @@ fn read(list: &Value, old: &Billing, free_coupon: Option<&str>, now_ms: i64) -> 
     new
 }
 
+/// All the customer's subscriptions, ended ones too.
+async fn subscriptions(service: &Service, customer: &str) -> Result<Value, StripeError> {
+    let query = [
+        ("customer", customer),
+        ("status", "all"),
+        ("limit", "100"),
+        ("expand[]", "data.discounts"),
+    ];
+    service.client.get("subscriptions", &query).await
+}
+
 /// Asks Stripe about `account`'s customer and stores the answer. Call it
 /// holding the account's lock.
 async fn ask(state: &AppState, service: &Service, account: Account) -> Result<Account, Failed> {
     let Some(customer) = account.billing.customer.clone() else {
         return Ok(account);
     };
-    let list = service
-        .client
-        .get(
-            "subscriptions",
-            &[
-                ("customer", &customer),
-                ("status", "all"),
-                ("limit", "100"),
-                ("expand[]", "data.discounts"),
-            ],
-        )
-        .await?;
+    let list = subscriptions(service, &customer).await?;
     let old = &account.billing;
     let billing = read(
         &list,
@@ -277,11 +277,11 @@ async fn close_pages(service: &Service, customer: &str) -> Result<(), StripeErro
     Ok(())
 }
 
-/// Refuses to delete an account whose subscription would go on being charged
-/// (`409 subscription_active`). Asks Stripe, so without an answer nothing is
-/// deleted. Keep the guard until the account is gone: no checkout starts
-/// meanwhile.
-pub(crate) async fn may_delete(
+/// Ends everything the account pays for, before it is deleted: closes its open
+/// checkout pages and cancels its subscriptions at once, free ones too. Without
+/// Stripe's word that none is left it fails, and nothing may be deleted. Keep
+/// the guard until the account is gone: no checkout starts meanwhile.
+pub(crate) async fn end_for_deletion(
     state: &AppState,
     account: &Account,
 ) -> Result<Vec<OwnedRwLockWriteGuard<()>>, ApiError> {
@@ -291,15 +291,45 @@ pub(crate) async fn may_delete(
     let Some((guard, account)) = lock(state, service, account).await? else {
         return Ok(Vec::new());
     };
-    let Some(customer) = &account.billing.customer else {
+    let Some(customer) = account.billing.customer.clone() else {
         return Ok(guard);
     };
-    close_pages(service, customer).await.map_err(Failed::from)?;
-    let b = ask(state, service, account).await?.billing;
-    if b.status.as_deref().is_some_and(is_running) && !b.ends && !b.free {
-        return Err(ApiError::new(StatusCode::CONFLICT, "subscription_active"));
+    cancel_all(service, &customer).await.map_err(Failed::from)?;
+    let id = account.id;
+    let billing = ask(state, service, account).await?.billing;
+    if billing.status.as_deref().is_some_and(is_running) {
+        warn!(
+            account = id,
+            "billing: a subscription is still running after its cancel"
+        );
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "billing_unavailable",
+        ));
     }
     Ok(guard)
+}
+
+async fn cancel_all(service: &Service, customer: &str) -> Result<(), StripeError> {
+    close_pages(service, customer).await?;
+    let list = subscriptions(service, customer).await?;
+    for sub in list["data"].as_array().map_or(&[][..], Vec::as_slice) {
+        let status = sub["status"].as_str().unwrap_or_default();
+        if !is_running(status) && status != "incomplete" {
+            continue;
+        }
+        let id = sub["id"].as_str().unwrap_or_default();
+        match service.client.delete(&format!("subscriptions/{id}")).await {
+            // 400, 404: it ended since.
+            Ok(_)
+            | Err(StripeError {
+                status: Some(400 | 404),
+                ..
+            }) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// `billing` in the account API's `me`.

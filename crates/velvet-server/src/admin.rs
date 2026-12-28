@@ -10,6 +10,7 @@
 //! - `reset-link <email>`: a password reset link to pass on.
 //! - `disable <email>`, `enable <email>`.
 //! - `delete <email> --yes`: purges the account's sync data, then deletes it.
+//!   Its subscription is cancelled first.
 //! - `list`: every account.
 //! - `billing-refresh`: asks Stripe again what every account has paid for.
 //! - `orphans`: client ids in the sync database no account owns. Deletes
@@ -195,13 +196,17 @@ async fn delete(
 ) -> Result<(), String> {
     let account = find(state, email).await?;
     if !yes {
+        let billed = match account.billing.customer {
+            Some(_) => " and cancels its subscription",
+            None => "",
+        };
         return Err(format!(
-            "delete removes {} and all its tasks for good. Run it again with --yes to go ahead.",
+            "delete removes {} and all its tasks for good{billed}. Run it again with --yes to go ahead.",
             account.email
         ));
     }
     // The running server could still start a checkout: its locks are its own.
-    let _billing = billing::may_delete(state, &account)
+    let _billing = billing::end_for_deletion(state, &account)
         .await
         .map_err(|e| format!("{} wasn't deleted. {}", account.email, e.message()))?;
     // The running server's `sync_writes` locks are in its own process and

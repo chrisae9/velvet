@@ -33,6 +33,8 @@ struct Fake {
     calls: Vec<(String, HashMap<String, String>)>,
     /// Answer every call with this status.
     down: Option<u16>,
+    /// Refuse to cancel subscriptions.
+    keeps: bool,
 }
 
 type Stripe = Arc<Mutex<Fake>>;
@@ -77,6 +79,17 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
         _ if path.ends_with("/expire") => {
             s.open_pages.clear();
             json!({ "id": "cs" })
+        }
+        _ if parts.method == Method::DELETE => {
+            if s.keeps {
+                let error = json!({ "error": { "type": "invalid_request_error" } });
+                return (StatusCode::BAD_REQUEST, error.to_string());
+            }
+            let id = path.trim_start_matches("subscriptions/");
+            let sub = s.subscriptions.iter_mut().find(|x| x["id"] == id);
+            let sub = sub.expect("a known subscription");
+            sub["status"] = json!("canceled");
+            sub.clone()
         }
         other => panic!("unexpected call {other}"),
     };
@@ -478,38 +491,38 @@ async fn a_lost_webhook_is_made_up_for_within_a_day() {
 }
 
 #[tokio::test]
-async fn an_account_that_is_still_charged_is_not_deleted() {
+async fn deleting_an_account_ends_its_subscriptions_first() {
     let b = billed().await;
-    let (account, token) = b.subscribed(subscription("active", now_ms())).await;
-    let delete = || async {
-        let body = json!({ "password": PASSWORD });
-        call(&b.server, "POST", "delete", Some(&token), body).await
-    };
-    let (status, body) = delete().await;
-    assert_eq!(
-        (status, &body["error"]),
-        (409, &json!("subscription_active"))
-    );
-    let err = admin(b.dir.path(), &b.api, &["delete", &account.email, "--yes"]).await;
-    assert!(err.unwrap_err().ends_with("Cancel the subscription first."));
-    b.down(Some(500));
-    assert_eq!(delete().await.0, 502);
-    b.down(None);
-    assert!(
-        b.server
-            .db
-            .account_by_id(account.id)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    // Another account's delete changes nothing at Stripe.
+    let (_, other) = b.account().await;
+    let body = json!({ "password": PASSWORD });
+    let deleted = call(&b.server, "POST", "delete", Some(&other), body.clone()).await;
+    assert_eq!(deleted.0, 204);
+    assert!(b.calls().is_empty());
 
-    // Cancelled just now, with an open page left over.
-    let mut ending = subscription("active", now_ms());
-    ending["cancel_at_period_end"] = json!(true);
-    b.set(vec![ending]);
+    let (account, token) = b.subscribed(subscription("active", now_ms())).await;
+    let mut second = subscription("incomplete", now_ms());
+    second["id"] = json!("sub_2");
+    let mut ended = subscription("canceled", now_ms());
+    ended["id"] = json!("sub_3");
+    b.set(vec![subscription("active", now_ms()), second, ended]);
     b.stripe.lock().unwrap().open_pages.push("cs_left".into());
-    assert_eq!(delete().await.0, 204);
+    b.calls();
+    let wrong = json!({ "password": "wrong password" });
+    assert_eq!(
+        call(&b.server, "POST", "delete", Some(&token), wrong)
+            .await
+            .0,
+        401
+    );
+    assert!(b.calls().is_empty());
+
+    assert_eq!(
+        call(&b.server, "POST", "delete", Some(&token), body)
+            .await
+            .0,
+        204
+    );
     assert!(
         b.server
             .db
@@ -519,22 +532,71 @@ async fn an_account_that_is_still_charged_is_not_deleted() {
             .is_none()
     );
     assert!(b.stripe.lock().unwrap().open_pages.is_empty());
+    let calls = b.calls();
+    let cancelled: Vec<&str> = calls
+        .iter()
+        .filter_map(|c| c.0.strip_prefix("DELETE "))
+        .collect();
+    assert_eq!(cancelled, ["subscriptions/sub_1", "subscriptions/sub_2"]);
+    // Stripe's news of it, for an account that is gone.
+    assert_eq!(b.event("subscription", "cus_1").await, 200);
 }
 
 #[tokio::test]
-async fn a_free_account_can_be_deleted() {
+async fn nothing_is_deleted_until_stripe_has_cancelled() {
+    let b = billed().await;
+    let (account, token) = b.subscribed(subscription("active", now_ms())).await;
+    let delete = || async {
+        let body = json!({ "password": PASSWORD });
+        call(&b.server, "POST", "delete", Some(&token), body).await
+    };
+    b.down(Some(500));
+    let (status, body) = delete().await;
+    assert_eq!(
+        (status, &body["error"]),
+        (502, &json!("billing_unavailable"))
+    );
+    b.down(None);
+    // Stripe refuses the cancel and the subscription goes on.
+    b.stripe.lock().unwrap().keeps = true;
+    assert_eq!(delete().await.0, 502);
+    let yes = ["delete", account.email.as_str(), "--yes"];
+    assert!(admin(b.dir.path(), &b.api, &yes).await.is_err());
+    assert!(
+        b.server
+            .db
+            .account_by_id(account.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(b.me(&token).await["status"], "active");
+    b.stripe.lock().unwrap().keeps = false;
+
+    let asked = admin(b.dir.path(), &b.api, &yes[..2]).await.unwrap_err();
+    assert!(asked.contains("and cancels its subscription"), "{asked}");
+    admin(b.dir.path(), &b.api, &yes).await.unwrap();
+    assert!(
+        b.server
+            .db
+            .account_by_id(account.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        b.stripe.lock().unwrap().subscriptions[0]["status"],
+        "canceled"
+    );
+}
+
+#[tokio::test]
+async fn a_free_account_shows_as_free() {
     let b = billed().await;
     let mut free = subscription("active", now_ms());
     free["discounts"] = json!([{ "source": { "type": "coupon", "coupon": "free1" } }]);
     let (_, token) = b.subscribed(free).await;
     assert_eq!(b.me(&token).await["free"], true);
-    let body = json!({ "password": PASSWORD });
-    assert_eq!(
-        call(&b.server, "POST", "delete", Some(&token), body)
-            .await
-            .0,
-        204
-    );
 }
 
 #[tokio::test]

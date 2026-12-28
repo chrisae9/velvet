@@ -157,7 +157,6 @@ fn message(code: &str) -> &'static str {
         "bad_request" => "The request body isn't valid JSON for this call.",
         "already_subscribed" => "This account already has a subscription.",
         "no_subscription" => "This account has no subscription.",
-        "subscription_active" => "Cancel the subscription first.",
         "billing_unavailable" => "Billing can't be reached. Try again later.",
         "busy" => "The server is busy. Try again in a few seconds.",
         _ => "The server failed.",

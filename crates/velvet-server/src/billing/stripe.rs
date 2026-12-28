@@ -76,6 +76,11 @@ impl Client {
         self.send(self.http.post(url).form(form)).await
     }
 
+    pub(crate) async fn delete(&self, path: &str) -> Result<Value, StripeError> {
+        let url = format!("{}/v1/{path}", self.api);
+        self.send(self.http.delete(url)).await
+    }
+
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value, StripeError> {
         let no_answer = |e: reqwest::Error| StripeError {
             status: None,

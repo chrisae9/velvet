@@ -154,7 +154,7 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST rotate/begin`    | device + password | `{password}` → `{pending_client_id}`: starts a key rotation; the old id is write-blocked. |
 | `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged (by the hourly sweep if that fails or the server stops first). |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
-| `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. With billing on, `409 subscription_active` while a subscription would go on being charged. |
+| `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. With billing on, its subscription is cancelled at once first; if that fails, `502 billing_unavailable` and nothing is deleted. |
 | `POST billing/checkout` | device            | `{interval}` (`month` or `year`) → `{url}`: Stripe's page for a new subscription. `409 already_subscribed` while one is running. |
 | `POST billing/portal`  | device            | `{url}`: Stripe's page to manage the subscription. `409 no_subscription` for an account that never had one. |
 

@@ -238,11 +238,11 @@ pub(super) async fn abort(State(state): State<Arc<AppState>>, req: Request) -> A
 /// client id and any pending rotation id (both attempted), then deletes the
 /// account and with it its sessions, registrations and tokens. A purge that
 /// fails is noted in `pending_purges` and retried by the sweeper; the
-/// account is deleted either way. `409 subscription_active` while a
-/// subscription would go on being charged.
+/// account is deleted either way. Its subscription is
+/// cancelled first; if that fails, nothing is deleted.
 pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let caller = authorize(&state, req).await?;
-    let _billing = crate::billing::may_delete(&state, &caller.account).await?;
+    let _billing = crate::billing::end_for_deletion(&state, &caller.account).await?;
     let _writes = lock_account(&state, caller.account.id).await?;
     let fresh = current(&state, &caller).await?;
     let ids = session_ids(&state, fresh.id, caller.session.id, None).await?;
