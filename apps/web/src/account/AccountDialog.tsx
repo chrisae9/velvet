@@ -4,7 +4,6 @@ import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { type AccountState, EngineError, type Me, type ServerInfo } from "../engine/rpc";
 import { ExportButton } from "../settings/ImportExport";
 import { SubscriptionStatus, usePlan } from "../billing/Subscription";
-import type { Billing } from "../core/generated/Billing";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { ChangePassword, TASKWARRIOR_SIGNED_OUT_BY_PASSWORD, passwordChangedText } from "./ChangePassword";
 import { DevicesPanel } from "./DevicesPanel";
@@ -56,12 +55,12 @@ export function ResendEmail({ email, label = "Resend the email" }: { email: stri
   );
 }
 
-function SubscriptionSection({ billing }: { billing: Billing }) {
-  const { plan, failed } = usePlan();
+function SubscriptionSection({ me }: { me: Me }) {
+  const { plan, failed } = usePlan(null);
   if (plan === null && failed === null) return null;
   return (
     <Section title="Subscription">
-      <SubscriptionStatus billing={billing} plan={plan} />
+      <SubscriptionStatus of={{ me, session: null }} plan={plan} />
     </Section>
   );
 }
@@ -237,7 +236,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
             </Button>
           </Box>
         </Section>
-        {billing !== undefined && <SubscriptionSection billing={billing} />}
+        {billing !== undefined && me !== null && me !== "unconfirmed" && <SubscriptionSection me={me} />}
         <Section title="Set up another device">
           <PairPanel key={pairKey} onHidden={refreshDevices} disabled={unconfirmed} />
         </Section>

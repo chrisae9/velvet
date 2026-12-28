@@ -76,5 +76,6 @@ describe("the subscription", () => {
 
   it("leaves the price out when it isn't known", () => {
     expect(statusText(billing({}), null, NOW).text).toBe("Renews February 11.");
+    expect(text({ interval: null })).toEqual(["Renews February 11.", "cancel"]);
   });
 });

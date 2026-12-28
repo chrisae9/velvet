@@ -10,6 +10,7 @@ import type { JoinMode } from "../core/generated/JoinMode";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import type { Me } from "../core/generated/Me";
 import type { Order } from "../core/generated/Order";
+import type { Plan } from "../core/generated/Plan";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { SessionInfo } from "../core/generated/SessionInfo";
 import type { Strength } from "../core/generated/Strength";
@@ -139,19 +140,19 @@ export type Request = { id: number } & (
   | { op: "signOut"; removeData: boolean }
   | { op: "strength"; password: string; email: string }
   | { op: "me" }
-  /** What this site's server sells, or the server this device is signed in to (resolves to a `Plan`). */
-  | { op: "billingPlan" }
-  /**
-   * Signs in for the billing page alone, on a device that isn't signed in. Nothing is stored: `billingLeave`, or an
-   * address from `billingOpen`, ends it.
-   */
+  /** What the server sells (resolves to a `Plan`). In these, `session` is the billing page's own; null: this device's. */
+  | { op: "billingPlan"; session: BillingSession | null }
+  /** Signs in for one billing page alone (resolves to its `BillingSession`). Nothing is stored; the page ends it. */
   | { op: "billingLogin"; email: string; password: string }
-  | { op: "billingLeave" }
+  | { op: "billingLogout"; session: BillingSession }
   /** The account the billing page is for (resolves to a `Me`, or null when nobody is signed in). */
-  | { op: "billingMe" }
-  /** The address of Stripe's page: to pay for `order`, or to manage the subscription. */
-  | { op: "billingOpen"; order: Order }
-  | { op: "billingOpen"; manage: "cancel" | "card" | null }
+  | { op: "billingMe"; session: BillingSession | null }
+  /**
+   * The address of Stripe's page: to pay for `order`, or to manage the subscription. Null when nobody is signed in.
+   * Rejects with `TERMS_CHANGED` when the account, or for an order the terms, are no longer the ones `shown`.
+   */
+  | { op: "billingOpen"; session: BillingSession | null; shown: Shown; order: Order }
+  | { op: "billingOpen"; session: BillingSession | null; shown: Shown; manage: "cancel" | "card" | null }
   | { op: "sessions" }
   /** `sessionId`: a `SessionInfo` id (`id` is the request's own). */
   | { op: "revokeSession"; sessionId: number }
@@ -197,6 +198,15 @@ export type Request = { id: number } & (
   /** Test-only (e2e builds): makes the worker see this IANA zone as the machine's (a trip); null restores the real one. */
   | { op: "testTz"; tz: string | null }
 );
+
+/** A sign-in of one billing page, on a device that isn't signed in. Only that page has it. */
+export type BillingSession = { server: string; token: string };
+
+/** What the page said when the person pressed the button. */
+export type Shown = { clientId: string; trialUsed: boolean; plan: Plan | null };
+
+/** The code of a `billingOpen` refused because the page is out of date. */
+export const TERMS_CHANGED = "terms_changed";
 
 /** A request as the caller writes it: the client assigns the id. */
 export type RequestBody = Request extends infer R ? (R extends unknown ? Omit<R, "id"> : never) : never;

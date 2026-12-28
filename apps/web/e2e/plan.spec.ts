@@ -200,6 +200,106 @@ test("someone who isn't signed in can manage a lapsed subscription, and nothing 
   }
 });
 
+/** `page` signs in on the billing page alone. */
+async function signInThere(page: Page, email: string) {
+  await go(page, "#/billing");
+  await page.getByRole("textbox", { name: "Email" }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await button(page, "Sign in").click();
+  await expect(page.getByText(`Signed in as ${email}`)).toBeVisible();
+}
+
+test("each page acts only for the account it shows, and its sign-in ends with it", async ({ freshPage: page, browser }) => {
+  await open(page);
+  const [a, b] = [await confirmedAccount(page), `t-${randomUUID()}@example.test`];
+  // The other account, made on a browser of its own.
+  const maker = await (await browser.newContext()).newPage();
+  const context = await browser.newContext();
+  try {
+    await open(maker);
+    accounts("UPDATE accounts SET email = ? WHERE email = ?", b, await confirmedAccount(maker));
+    const one = await context.newPage();
+    await open(one);
+    await signInThere(one, a);
+    expect(sessions(a)).toBe(2);
+    // (As when the page is left. Playwright drops what a page that is really gone sends through a route.)
+    await one.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await expect.poll(() => sessions(a)).toBe(1);
+    await expect(one.getByText("Sign in to continue")).toBeVisible();
+
+    // A second page's sign-in changes nothing for the first.
+    const sent = await open(one);
+    await signInThere(one, a);
+    await one.evaluate(
+      ([email, password]) => window.__velvet!.call({ op: "billingLogin", email, password }),
+      [b, TEST_PASSWORD] as const,
+    );
+    await liveIn(one, "United States");
+    // Its trial is used up elsewhere before it orders: other terms, so it has to agree again.
+    accounts("UPDATE accounts SET trial_used = 1 WHERE email = ?", a);
+    await one.getByRole("checkbox").check();
+    await button(one, "Continue to payment").click();
+    await expect(one.getByText("This page was out of date. Check it and try again.")).toBeVisible();
+    await expect(one.getByText("$2.99 today, and every month until you cancel.")).toBeVisible();
+    await expect(one.getByRole("checkbox")).not.toBeChecked();
+    expect(sent.checkout).toHaveLength(0);
+    const tokens: (string | null)[] = [];
+    await one.route("**/account/api/billing/checkout", async (r) => {
+      tokens.push(await r.request().headerValue("authorization"));
+      await r.fulfill({ json: { url: STRIPE } });
+    });
+    const mine = one.waitForRequest((r) => r.url().endsWith("/account/api/me"));
+    await one.getByRole("checkbox").check();
+    await button(one, "Continue to payment").click();
+    const asked = await (await mine).headerValue("authorization");
+    await one.waitForURL(STRIPE);
+    expect(tokens).toEqual([asked]);
+    await expect.poll(() => sessions(a)).toBe(1);
+  } finally {
+    await context.close();
+    await maker.context().close();
+  }
+});
+
+test("a device signed in to another account meanwhile orders nothing", async ({ freshPage: page }) => {
+  const sent = await open(page);
+  await confirmedAccount(page);
+  await go(page, "#/billing");
+  await liveIn(page, "United States");
+  await page.getByRole("checkbox").check();
+  await page.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: true }));
+  const other = await confirmedAccount(page);
+  await button(page, "Continue to payment").click();
+  await expect(page.getByText(`Signed in as ${other}`)).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(0); // it asks where they live again
+  expect(sent.checkout).toHaveLength(0);
+});
+
+test("a new person makes an account from a free link and goes on once the address is confirmed", async ({ freshPage: page }) => {
+  const sent = await open(page);
+  const email = `t-${randomUUID()}@example.test`;
+  await go(page, "#/free/FRIENDS-26");
+  await button(page, "Create account").click();
+  await page.getByRole("textbox", { name: "Email" }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await button(page, "Create account").click();
+  await page.getByRole("button", { name: /saved|continue/i }).last().waitFor();
+  await page.getByRole("checkbox").check().catch(() => {});
+  await page.getByRole("button", { name: /saved|continue/i }).last().click();
+  await expect(page.getByText("Confirm your email to start syncing.")).toBeVisible();
+  await button(page, "Continue").click();
+  await expect(page.getByText("Open the link we emailed you, then continue here.")).toBeVisible();
+  await button(page, "Continue").click();
+  await expect(page.getByText("Your email isn't confirmed yet.")).toBeVisible();
+  accounts("UPDATE accounts SET email_verified = 1 WHERE email = ?", email);
+  await button(page, "Continue").click();
+  await liveIn(page, "United States");
+  await page.getByRole("checkbox").check();
+  await button(page, "Continue").click();
+  await page.waitForURL(STRIPE);
+  expect(sent.checkout).toEqual([expect.objectContaining({ code: "FRIENDS-26" })]);
+});
+
 test("a free link asks for no card", async ({ freshPage: page }) => {
   const sent = await open(page);
   await confirmedAccount(page);

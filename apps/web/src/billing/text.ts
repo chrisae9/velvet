@@ -73,8 +73,8 @@ const RUNNING = ["trialing", "active", "past_due", "unpaid", "paused"];
 export const isRunning = (b: Billing) => RUNNING.includes(b.status);
 
 export function statusText(b: Billing, plan: Plan | null, now: number): Status {
-  const interval: Interval = b.interval === "year" ? "year" : "month";
-  const price = plan === null ? null : priceText(plan[interval]);
+  const interval = b.interval === "year" || b.interval === "month" ? b.interval : null;
+  const price = plan === null || interval === null ? null : priceText(plan[interval]);
   const day = b.paid_until === null ? null : dayText(b.paid_until, now);
   if (isRunning(b)) {
     if (b.free && !b.ends) return { text: "Free account.", action: null };
