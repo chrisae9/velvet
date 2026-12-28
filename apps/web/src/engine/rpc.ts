@@ -45,17 +45,6 @@ export type SyncState = {
   lastSyncedMs: number | null;
   /** With `signed_out`: the server was restored to before this device's key. */
   restored?: true;
-  /** Set once, on the state after a sync that rejoined the account's new history: this device's changes it added. */
-  applied?: number;
-  /** With `applied`: this device's changes it left out (the account's version is newer, or it deleted it). */
-  leftOut?: number;
-  /** Set once: how many changes the server had lost and this device put back. */
-  putBack?: number;
-  /**
-   * Set once, on the state after this device's pending key (a key replacement whose outcome it didn't learn) settled:
-   * `adopted` (the replacement had gone through: this device uses the new key now) or `dropped` (it never will).
-   */
-  keySettled?: "adopted" | "dropped";
 };
 
 /**
@@ -208,7 +197,22 @@ export type Request = { id: number } & (
 /** A request as the caller writes it: the client assigns the id. */
 export type RequestBody = Request extends infer R ? (R extends unknown ? Omit<R, "id"> : never) : never;
 
-export type Event = { type: "change"; revision: number } | { type: "sync"; state: SyncState };
+/** What a sync (or a settled key replacement) just did, said once. The state says what is true now. */
+export type Notice = {
+  /** This device's changes added to the account's new history. */
+  applied?: number;
+  /** With `applied`: this device's changes it left out (the account's version is newer, or it deleted it). */
+  leftOut?: number;
+  /** How many changes the server had lost and this device put back. */
+  putBack?: number;
+  /**
+   * This device's pending key (a key replacement whose outcome it didn't learn) settled: `adopted` (the replacement had
+   * gone through: this device uses the new key now) or `dropped` (it never will).
+   */
+  keySettled?: "adopted" | "dropped";
+};
+
+export type Event = { type: "change"; revision: number } | { type: "sync"; state: SyncState } | { type: "notice"; notice: Notice };
 
 /**
  * Page-to-worker messages that are not requests: tab visibility (for the 60 s sync timer),
@@ -235,22 +239,6 @@ export class EngineBusyError extends Error {
     super("Velvet is open in another tab");
     this.name = "EngineBusyError";
   }
-}
-
-/**
- * The sync state to show after `prev` when `prev` was never rendered (two states arrived in one batch): `prev`'s
- * one-shot `keySettled`, `applied`, `leftOut` and `putBack` move onto `next` (whose own values win), so they aren't lost; not onto a `local`
- * state (a device that left its account). Otherwise `next`.
- */
-export function foldSyncState(prev: SyncState, next: SyncState, prevRendered: boolean): SyncState {
-  if (prevRendered || next.status === "local" || (prev.keySettled === undefined && prev.applied === undefined && prev.leftOut === undefined && prev.putBack === undefined)) return next;
-  return {
-    ...next,
-    ...(next.keySettled === undefined && prev.keySettled !== undefined && { keySettled: prev.keySettled }),
-    ...(next.applied === undefined && prev.applied !== undefined && { applied: prev.applied }),
-    ...(next.leftOut === undefined && prev.leftOut !== undefined && { leftOut: prev.leftOut }),
-    ...(next.putBack === undefined && prev.putBack !== undefined && { putBack: prev.putBack }),
-  };
 }
 
 /** An op refused because another one that changes this device's sync runs (code `busy`; any tab's: one worker). */

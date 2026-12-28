@@ -48,7 +48,7 @@ function useOp() {
  */
 export function MismatchOffer({ rejoin = false }: { rejoin?: boolean }) {
   const { ready, busy, error, run } = useOp();
-  // (How many changes were added is said by the page's notice, from the sync state.)
+  // (How many changes were added is said by the app's snackbar, from the worker's notice.)
   const addChanges = () => run({ op: "resolveSession", mode: "Rejoin" });
   const [confirming, setConfirming] = useState(false);
   return (

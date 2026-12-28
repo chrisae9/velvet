@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { getEngine, type EngineClient } from "../engine/client";
-import { foldSyncState, type SyncState } from "../engine/rpc";
+import type { Notice, SyncState } from "../engine/rpc";
 import { reuse } from "./reuse";
 
 type EngineContextValue = { engine: EngineClient | null; error: Error | null };
@@ -13,14 +13,6 @@ export function EngineProvider({ children }: { children: ReactNode }) {
   const [engine, setEngine] = useState<EngineClient | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [syncState, setSyncState] = useState<SyncState>({ status: "idle", lastSyncedMs: null });
-  // The last state rendered: a state that arrives on top of one never rendered (two in one batch, as a Cancel's settled
-  // state and the "syncing" of the sync it starts) keeps that one's one-shot fields.
-  const rendered = useRef(syncState);
-  // A layout effect: it runs in the commit, so no worker message can land between the commit and this.
-  useLayoutEffect(() => {
-    rendered.current = syncState;
-  }, [syncState]);
-
   useEffect(() => {
     let off: (() => void) | undefined;
     let cancelled = false;
@@ -30,7 +22,7 @@ export function EngineProvider({ children }: { children: ReactNode }) {
         setEngine(e);
         setSyncState(e.syncState);
         off = e.on((ev) => {
-          if (ev.type === "sync") setSyncState((prev) => foldSyncState(prev, ev.state, prev === rendered.current));
+          if (ev.type === "sync") setSyncState(ev.state);
         });
       },
       (e: unknown) => {
@@ -67,6 +59,19 @@ export function useSyncState(): SyncState {
   const state = useContext(SyncStateContext);
   if (!state) throw new Error("useSyncState must be used inside EngineProvider");
   return state;
+}
+
+/** Calls `say` (keep it stable) with each notice from now on. */
+export function useNotices(say: (n: Notice) => void) {
+  const engine = useEngine();
+  // A layout effect: it runs in the commit, so no notice can land between the first draw and this.
+  useLayoutEffect(
+    () =>
+      engine?.on((ev) => {
+        if (ev.type === "notice") say(ev.notice);
+      }),
+    [engine, say],
+  );
 }
 
 export function useEngineError(): Error | null {

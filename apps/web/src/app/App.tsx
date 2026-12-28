@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Alert, Box, Button, CssBaseline, ThemeProvider, useMediaQuery } from "@mui/material";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
@@ -15,7 +15,8 @@ import { useDeviceMode } from "../state/useDeviceMode";
 import { GlobalShortcuts } from "../keyboard/GlobalShortcuts";
 import { ShortcutsDialog } from "../keyboard/ShortcutsDialog";
 import { localTz } from "../lib/dateLabels";
-import { useEngine, useEngineError, useSyncState, useView } from "../state/EngineProvider";
+import { useEngine, useEngineError, useNotices, useView } from "../state/EngineProvider";
+import type { Notice } from "../engine/rpc";
 import { changesReport } from "../engine/signin";
 import { KEY_ADOPTED } from "../account/KeyPanel";
 import { usePrefs } from "../state/prefs";
@@ -98,18 +99,20 @@ function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => voi
 /**
  * Says how many of this device's changes a sync added onto, or left out of, a replaced key's history (a Rejoin chosen in Settings, or
  * a key replacement settled in the background), and that a pending key replacement turned out to have gone through
- * (settled by a sync or by Cancel). The state this page found on opening is old news: it isn't said.
+ * (settled by a sync or by Cancel).
  */
 function useChangesAddedNotice() {
-  const state = useSyncState();
   const snack = useSnack();
-  const first = useRef(state);
-  useEffect(() => {
-    if (state === first.current) return;
-    const added = changesReport(state);
-    if (state.keySettled === "adopted") snack(added === null ? KEY_ADOPTED : `${KEY_ADOPTED} ${added}`);
-    else if (added !== null) snack(added);
-  }, [state, snack]);
+  useNotices(
+    useCallback(
+      (n: Notice) => {
+        const added = changesReport(n);
+        if (n.keySettled === "adopted") snack(added === null ? KEY_ADOPTED : `${KEY_ADOPTED} ${added}`);
+        else if (added !== null) snack(added);
+      },
+      [snack],
+    ),
+  );
 }
 
 function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
