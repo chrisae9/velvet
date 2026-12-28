@@ -1,7 +1,7 @@
 // The numbers and addresses that the policy pages promise, in one place.
 //
-// The sync server has its own settings for the same things (STRIPE_TRIAL_DAYS, REFUND_DAYS, SUPPORT_EMAIL; see
-// deploy/server/README.md) and its own sentences (crates/velvet-server/src/billing/text.rs). Change both together.
+// The sync server has its own settings for the same things (STRIPE_TRIAL_DAYS, REFUND_DAYS,
+// LAPSE_SYNC_OFF_DAYS, LAPSE_DELETE_DAYS, YEARLY_REMINDER_DAYS, SUPPORT_EMAIL; see deploy/server/README.md) and its own sentences (crates/velvet-server/src/billing/text.rs). Change both together.
 
 export const policy = {
   contactEmail: "contact@porple.software",

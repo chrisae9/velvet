@@ -14,6 +14,10 @@
 //! its old client id is marked [`WriteBlocked`]. (Once the
 //! rotating session is gone nobody can finish the rotation, so it no longer
 //! blocks; its row waits for a begin, abort or delete to purge it.)
+//!
+//! With billing on, an account that never subscribed gets `402
+//! subscription_required`. One whose subscription ended may only read at
+//! first, then nothing: `402 subscription_lapsed` (`crate::billing::lapse`).
 //! Refusals are JSON `{"error": "<code>"}`.
 //!
 //! [`log_request`] logs every request with any `/s/<token>/` path segment
@@ -31,6 +35,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::accounts::db::{Account, DbError, Lookup, Rotation};
 use crate::accounts::scopes::Scopes;
+use crate::billing::{self, Stage};
 use crate::sync::api::{CLIENT_ID_HEADER, SenderSession, SyncAccount, SyncClient, WriteBlocked};
 
 /// The session route's path parameter.
@@ -91,13 +96,21 @@ fn access(
     if state.unconfirmed(account) {
         return refused(StatusCode::FORBIDDEN, "email_unconfirmed");
     }
+    let paid = match billing::stage(state, account) {
+        Stage::On => Access::Full,
+        Stage::ReadOnly => {
+            Access::ReadOnly(Refusal(StatusCode::PAYMENT_REQUIRED, "subscription_lapsed"))
+        }
+        Stage::Off => return refused(StatusCode::PAYMENT_REQUIRED, "subscription_lapsed"),
+        Stage::Never => return refused(StatusCode::PAYMENT_REQUIRED, "subscription_required"),
+    };
     match rotation {
-        None if client == account.client_id => Access::Full,
+        None if client == account.client_id => paid,
         Some(_) if client == account.client_id => {
             Access::ReadOnly(Refusal(StatusCode::LOCKED, "rotation_in_progress"))
         }
         // The new id, while the session that began the rotation fills it.
-        Some(r) if r.pending_client_id == client && r.session_id == session_id => Access::Full,
+        Some(r) if r.pending_client_id == client && r.session_id == session_id => paid,
         _ => refused(StatusCode::FORBIDDEN, "wrong_client"),
     }
 }

@@ -439,7 +439,8 @@ impl VelvetServer {
     /// rotation it left pending. An unconfirmed account that has sync data
     /// (it synced before confirmation was turned on) is kept: the sweeper
     /// never deletes tasks. With billing on, asks Stripe about each account
-    /// once a day.
+    /// once a day, and sends the emails and deletes the synced copies that are due
+    /// after a subscription ended.
     pub async fn sweep(&self) {
         let state = &self.state;
         let before = now_ms() - push::ttl_ms(state.cfg.registration_ttl);

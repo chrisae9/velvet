@@ -75,6 +75,18 @@ pub struct StripeConfig {
     pub support_email: String,
     /// `REFUND_POLICY_URL`: linked from those texts.
     pub refund_policy_url: Option<String>,
+    /// `RENEWAL_GRACE_HOURS` [72]: sync stays on this long after the paid date,
+    /// for renewals that come in late. The stages count from its end.
+    pub grace_hours: u32,
+    /// `LAPSE_SYNC_OFF_DAYS` [30]: read-only until then.
+    pub sync_off_days: u32,
+    /// `LAPSE_DELETE_DAYS` [90]: then the server's copy is deleted.
+    pub delete_days: u32,
+    /// `LAPSE_WARN_DAYS` [7]: how long before each of the two an email goes out.
+    pub warn_days: u32,
+    /// `YEARLY_REMINDER_DAYS` [40]: how long before a yearly renewal an email
+    /// goes out.
+    pub yearly_reminder_days: u32,
     /// Stripe's address. No environment variable; tests set their own.
     pub api: String,
 }
@@ -91,6 +103,11 @@ impl std::fmt::Debug for StripeConfig {
             .field("refund_days", &self.refund_days)
             .field("support_email", &self.support_email)
             .field("refund_policy_url", &self.refund_policy_url)
+            .field("grace_hours", &self.grace_hours)
+            .field("sync_off_days", &self.sync_off_days)
+            .field("delete_days", &self.delete_days)
+            .field("warn_days", &self.warn_days)
+            .field("yearly_reminder_days", &self.yearly_reminder_days)
             .field("api", &self.api)
             .finish()
     }
@@ -118,7 +135,7 @@ impl StripeConfig {
                 .parse::<u32>()
                 .map_err(|_| format!("{k} must be a whole number")),
         };
-        Ok(Some(StripeConfig {
+        let cfg = StripeConfig {
             key,
             webhook_secret,
             price_month,
@@ -128,8 +145,23 @@ impl StripeConfig {
             support_email,
             refund_policy_url: get("REFUND_POLICY_URL"),
             free_coupon: get("STRIPE_FREE_COUPON"),
+            grace_hours: days("RENEWAL_GRACE_HOURS", 72)?,
+            sync_off_days: days("LAPSE_SYNC_OFF_DAYS", 30)?,
+            delete_days: days("LAPSE_DELETE_DAYS", 90)?,
+            warn_days: days("LAPSE_WARN_DAYS", 7)?,
+            yearly_reminder_days: days("YEARLY_REMINDER_DAYS", 40)?,
             api: crate::billing::stripe::API.to_string(),
-        }))
+        };
+        // Each email needs its own time in its stage.
+        let (off, delete, warn) = (cfg.sync_off_days, cfg.delete_days, cfg.warn_days);
+        if warn == 0 || warn >= off || delete.saturating_sub(off) <= warn {
+            return Err(
+                "LAPSE_WARN_DAYS must be at least 1, less than LAPSE_SYNC_OFF_DAYS, and less than \
+                 the days from there to LAPSE_DELETE_DAYS"
+                    .into(),
+            );
+        }
+        Ok(Some(cfg))
     }
 }
 
@@ -594,6 +626,16 @@ mod tests {
         let with = |more| from(&[&ALL[..], &[more]].concat());
         assert!(with(("REQUIRE_EMAIL_CONFIRMATION", "false")).is_err());
         assert!(with(("STRIPE_TRIAL_DAYS", "a week")).is_err());
+        for (k, v) in [
+            ("LAPSE_WARN_DAYS", "0"),
+            ("LAPSE_WARN_DAYS", "30"),
+            ("LAPSE_DELETE_DAYS", "37"),
+            ("LAPSE_DELETE_DAYS", "10"),
+        ] {
+            let err = with((k, v)).unwrap_err();
+            assert!(err.contains("LAPSE_WARN_DAYS"), "{k}={v}: {err}");
+        }
+        assert!(with(("LAPSE_DELETE_DAYS", "38")).is_ok());
         let none = with(("STRIPE_TRIAL_DAYS", "0")).unwrap();
         assert_eq!(none.stripe.unwrap().trial_days, 0);
     }

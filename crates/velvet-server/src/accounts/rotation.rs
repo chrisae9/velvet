@@ -122,7 +122,7 @@ pub(crate) async fn lock_account(
     }
 }
 
-async fn has_versions(state: &AppState, client: Uuid) -> Result<bool, ApiError> {
+pub(crate) async fn has_versions(state: &AppState, client: Uuid) -> Result<bool, ApiError> {
     let storage = state.sync_storage.clone();
     blocking(move || storage.has_versions(client))
         .await?
@@ -263,6 +263,17 @@ pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> 
 pub(crate) async fn purge_and_delete(state: &AppState, account: &Account) -> Result<(), ApiError> {
     purge_account_data(state, account, "delete").await?;
     state.db.delete_account(account.id).await?;
+    Ok(())
+}
+
+/// Purges the synced copy of an account that stays, and drops its pending
+/// rotation. An error if anything of it may be left. Under [`lock_account`]'s
+/// guards.
+pub(crate) async fn purge_synced(state: &AppState, account_id: i64) -> Result<(), ApiError> {
+    for client in account_ids(state, account_id).await? {
+        purge(state, client).await?;
+    }
+    state.db.delete_rotation(account_id).await?;
     Ok(())
 }
 
