@@ -261,6 +261,37 @@ test("each page acts only for the account it shows, and its sign-in ends with it
   }
 });
 
+test("a sign-in that finishes after the page was left is ended", async ({ freshPage: page, browser }) => {
+  await open(page);
+  const email = await confirmedAccount(page);
+  const context = await browser.newContext();
+  try {
+    const other = await context.newPage();
+    await open(other);
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let made = false;
+    await other.route("**/account/api/login", async (r) => {
+      const response = await r.fetch({ url: `${server.url}/account/api/login` });
+      made = true;
+      await held;
+      await r.fulfill({ response });
+    });
+    await go(other, "#/billing");
+    await other.getByRole("textbox", { name: "Email" }).fill(email);
+    await other.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await button(other, "Sign in").click();
+    await expect.poll(() => made).toBe(true);
+    expect(sessions(email)).toBe(2);
+    await go(other, "#/signup");
+    await expect(other.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
+    answer();
+    await expect.poll(() => sessions(email)).toBe(1);
+  } finally {
+    await context.close();
+  }
+});
+
 test("a device signed in to another account meanwhile orders nothing", async ({ freshPage: page }) => {
   const sent = await open(page);
   await confirmedAccount(page);

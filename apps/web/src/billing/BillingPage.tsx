@@ -34,6 +34,11 @@ function errorText(e: unknown): string {
   }
 }
 
+/** Ends a page's sign-in, also while the page goes. */
+const logout = (x: BillingSession) => {
+  fetch(`${x.server}/account/api/logout`, { method: "POST", headers: { Authorization: `Bearer ${x.token}` }, keepalive: true }).catch(() => {});
+};
+
 /** Who the page is for: `none`, nobody is signed in; `unconfirmed`, the address isn't confirmed yet. */
 type Who = Me | "none" | "unconfirmed" | null;
 
@@ -69,21 +74,32 @@ export function BillingPage({ back, code, mode, onLeave }: { back: boolean; code
 
   // The sign-in ends when the page goes, however it goes. (`keepalive`: the worker may be gone by then.)
   const own = useRef<BillingSession | null>(null);
+  const gone = useRef(false);
+  const signedInHere = (x: BillingSession) => {
+    // Left while the sign-in was under way.
+    if (gone.current) return logout(x);
+    own.current = x;
+    setSession(x);
+  };
   useEffect(() => {
-    own.current = session;
-  }, [session]);
-  useEffect(() => {
+    const shown = () => {
+      gone.current = false;
+    };
     const end = () => {
+      gone.current = true;
       const x = own.current;
       if (x === null) return;
       own.current = null;
-      fetch(`${x.server}/account/api/logout`, { method: "POST", headers: { Authorization: `Bearer ${x.token}` }, keepalive: true }).catch(() => {});
+      logout(x);
       // The browser may keep the page and show it again.
       setSession(null);
       setWho("none");
     };
+    shown();
+    window.addEventListener("pageshow", shown);
     window.addEventListener("pagehide", end);
     return () => {
+      window.removeEventListener("pageshow", shown);
       window.removeEventListener("pagehide", end);
       end();
     };
@@ -149,7 +165,7 @@ export function BillingPage({ back, code, mode, onLeave }: { back: boolean; code
   } else if (who === null || plan === null) {
     body = <CircularProgress size={24} aria-label="Loading" />;
   } else if (who === "none") {
-    body = <SignIn back={back} code={code} canCreate={mode === "welcome" || mode === "local"} onSignedIn={setSession} onCreated={() => void read()} onLeave={leave} />;
+    body = <SignIn back={back} code={code} canCreate={mode === "welcome" || mode === "local"} onSignedIn={signedInHere} onCreated={() => void read()} onLeave={leave} />;
   } else if (who === "unconfirmed") {
     body = <Unconfirmed onRetry={read} onLeave={leave} />;
   } else if (billing === undefined) {
@@ -229,6 +245,7 @@ function SignIn({
     setError(null);
     try {
       onSignedIn(await engine.call<BillingSession>({ op: "billingLogin", email, password }));
+      setBusy(false);
     } catch (e) {
       setError(e);
       setBusy(false);
