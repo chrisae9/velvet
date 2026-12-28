@@ -66,6 +66,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 pub(crate) fn router(billing: bool) -> Router<Arc<AppState>> {
     let router = if billing {
         Router::new()
+            .route("/billing/plan", get(billing::plan))
             .route("/billing/checkout", post(billing::checkout))
             .route("/billing/portal", post(billing::portal))
     } else {

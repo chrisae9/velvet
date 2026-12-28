@@ -46,6 +46,8 @@ struct Fake {
     many: bool,
     /// The free coupon's duration, if not `forever`.
     duration: Option<String>,
+    /// Refuse a portal that opens at a step.
+    no_steps: bool,
     /// The `velvet_account` metadata of `cus_dash`, made in the dashboard.
     dash: Option<String>,
 }
@@ -121,7 +123,17 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
             s.open_pages.push(id.clone());
             json!({ "id": id, "url": "https://checkout.test/page" })
         }
+        "POST billing_portal/sessions" if s.no_steps && form.contains_key("flow_data[type]") => {
+            let error = json!({ "error": { "type": "invalid_request_error" } });
+            return (StatusCode::BAD_REQUEST, error.to_string());
+        }
         "POST billing_portal/sessions" => json!({ "url": "https://portal.test/page" }),
+        "GET prices/price_month" => {
+            json!({ "unit_amount": 299, "currency": "usd", "recurring": { "interval": "month" } })
+        }
+        "GET prices/price_year" => {
+            json!({ "unit_amount": 2999, "currency": "usd", "recurring": { "interval": "year" } })
+        }
         _ if path.ends_with("/expire") => {
             s.open_pages.clear();
             json!({ "id": "cs" })
@@ -195,6 +207,8 @@ fn settings(api: &str) -> impl FnOnce(&mut Config) + use<> {
             refund_days: 14,
             support_email: "help@example.com".into(),
             refund_policy_url: Some("https://example.com/refunds".into()),
+            terms_url: Some("https://example.com/terms".into()),
+            countries: None,
             grace_hours: 72,
             sync_off_days: 30,
             delete_days: 90,
@@ -206,6 +220,10 @@ fn settings(api: &str) -> impl FnOnce(&mut Config) + use<> {
 }
 
 async fn billed() -> Billed {
+    billed_with(|_| {}).await
+}
+
+async fn billed_with(change: impl FnOnce(&mut StripeConfig)) -> Billed {
     let stripe = Stripe::default();
     let addr = serve(Router::new().fallback(fake).with_state(stripe.clone())).await;
     let api = format!("http://{addr}");
@@ -214,7 +232,11 @@ async fn billed() -> Billed {
     let mailer = Arc::new(MemoryMailer::default());
     let (c, m) = (clock.clone(), mailer.clone());
     let build = move |cfg| VelvetServer::with_mailer(cfg, m, c).unwrap();
-    let server = TestServer::start_built(dir.path(), settings(&api), build).await;
+    let set = |cfg: &mut Config| {
+        settings(&api)(cfg);
+        change(cfg.stripe.as_mut().unwrap());
+    };
+    let server = TestServer::start_built(dir.path(), set, build).await;
     Billed {
         server,
         stripe,
@@ -483,6 +505,122 @@ async fn who_may_open_the_pages() {
         (status, &body["url"]),
         (200, &json!("https://portal.test/page"))
     );
+}
+
+#[tokio::test]
+async fn the_plan_has_stripes_prices() {
+    let b = billed().await;
+    let plan = || call(&b.server, "GET", "billing/plan", None, Value::Null);
+    b.down(Some(500));
+    let (status, body) = plan().await;
+    assert_eq!(
+        (status, &body["error"]),
+        (502, &json!("billing_unavailable"))
+    );
+    b.down(None);
+    let wanted = json!({
+        "month": { "amount": 299, "currency": "usd" },
+        "year": { "amount": 2999, "currency": "usd" },
+        "trial_days": 14,
+        "refund_days": 14,
+        "countries": null,
+        "terms": "https://example.com/terms",
+        "refund_policy": "https://example.com/refunds",
+    });
+    b.calls();
+    for _ in 0..2 {
+        assert_eq!(plan().await, (200, wanted.clone()));
+    }
+    // Asked for once.
+    assert_eq!(b.calls().len(), 2);
+    // And again an hour later; without an answer the last one stays.
+    b.clock.advance(DAY / 24);
+    b.down(Some(500));
+    assert_eq!(plan().await, (200, wanted.clone()));
+    assert_eq!(b.calls().len(), 1);
+    // Not on every request then.
+    assert_eq!(plan().await, (200, wanted));
+    assert!(b.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_price_for_the_wrong_interval_is_never_shown() {
+    let b = billed_with(|cfg| cfg.price_year = "price_month".into()).await;
+    let plan = call(&b.server, "GET", "billing/plan", None, Value::Null).await;
+    assert_eq!(plan.0, 502);
+}
+
+#[tokio::test]
+async fn it_is_sold_only_in_the_countries_set() {
+    let b = billed_with(|cfg| cfg.countries = Some(vec!["US".into()])).await;
+    b.stripe
+        .lock()
+        .unwrap()
+        .codes
+        .insert("friends".into(), "free1".into());
+    let (_, token) = b.account().await;
+    let plan = call(&b.server, "GET", "billing/plan", None, Value::Null).await;
+    assert_eq!(plan.1["countries"], json!(["US"]));
+    b.calls();
+    for country in [json!(null), json!("DE"), json!("us")] {
+        for code in [json!(null), json!("friends")] {
+            let body = json!({ "interval": "month", "consent": "I agree.", "code": code, "country": country });
+            let (status, body) =
+                call(&b.server, "POST", "billing/checkout", Some(&token), body).await;
+            assert_eq!(
+                (status, &body["error"]),
+                (403, &json!("country_unavailable"))
+            );
+        }
+    }
+    assert!(b.calls().is_empty());
+    let body = json!({ "interval": "month", "consent": "I agree.", "country": "US" });
+    let (status, _) = call(&b.server, "POST", "billing/checkout", Some(&token), body).await;
+    assert_eq!(status, 200);
+    // Where they live goes nowhere.
+    let sent = format!("{:?}", b.calls());
+    assert!(!sent.contains("country"), "{sent}");
+}
+
+#[tokio::test]
+async fn the_portal_opens_at_the_step_asked_for() {
+    let b = billed().await;
+    let until = now_ms() + 30 * DAY_MS;
+    let (_, token) = b.subscribed(subscription("active", until)).await;
+    let open = async |step: Value| {
+        b.calls();
+        let body = json!({ "open": step });
+        let (status, _) = call(&b.server, "POST", "billing/portal", Some(&token), body).await;
+        let forms: Vec<_> = b.calls().into_iter().map(|(_, form)| form).collect();
+        (status, forms)
+    };
+    let step = |form: &HashMap<String, String>| form.get("flow_data[type]").cloned();
+    let (status, forms) = open(json!("cancel")).await;
+    assert_eq!((status, forms.len()), (200, 1));
+    assert_eq!(step(&forms[0]).as_deref(), Some("subscription_cancel"));
+    assert_eq!(
+        forms[0]["flow_data[subscription_cancel][subscription]"],
+        "sub_1"
+    );
+    let (_, forms) = open(json!("card")).await;
+    assert_eq!(step(&forms[0]).as_deref(), Some("payment_method_update"));
+    let (_, forms) = open(Value::Null).await;
+    assert_eq!(step(&forms[0]), None);
+    assert_eq!(open(json!("other")).await.0, 400);
+
+    // Cancelled in another tab a moment ago: the plain page, not an error.
+    b.stripe.lock().unwrap().no_steps = true;
+    let (status, forms) = open(json!("cancel")).await;
+    assert_eq!((status, forms.len()), (200, 2));
+    assert_eq!(step(&forms[1]), None);
+    // Known to end: there is nothing left to cancel.
+    let mut ending = subscription("active", until);
+    ending["cancel_at_period_end"] = json!(true);
+    b.set(vec![ending]);
+    assert_eq!(b.event("subscription", "cus_1").await, 200);
+    let (status, forms) = open(json!("cancel")).await;
+    assert_eq!((status, forms.len()), (200, 1));
+    assert_eq!(step(&forms[0]), None);
 }
 
 #[tokio::test]
@@ -809,6 +947,8 @@ async fn without_billing_nothing_shows() {
     for path in ["billing/checkout", "billing/portal"] {
         assert_eq!(call(&s, "POST", path, token, json!({})).await, unknown);
     }
+    let plan = call(&s, "GET", "billing/plan", None, Value::Null).await;
+    assert_eq!(plan, unknown);
     let hook = reqwest::Client::new().post(format!("{}/billing/webhook", s.base));
     assert_eq!(hook.send().await.unwrap().status(), 404);
     let body = json!({ "password": PASSWORD });
