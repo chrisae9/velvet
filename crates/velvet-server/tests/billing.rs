@@ -129,10 +129,12 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
         }
         "POST billing_portal/sessions" => json!({ "url": "https://portal.test/page" }),
         "GET prices/price_month" => {
-            json!({ "unit_amount": 299, "currency": "usd", "recurring": { "interval": "month" } })
+            json!({ "unit_amount": 299, "currency": "usd",
+                "recurring": { "interval": "month", "interval_count": 1 } })
         }
         "GET prices/price_year" => {
-            json!({ "unit_amount": 2999, "currency": "usd", "recurring": { "interval": "year" } })
+            json!({ "unit_amount": 2999, "currency": "usd",
+                "recurring": { "interval": "year", "interval_count": 1 } })
         }
         _ if path.ends_with("/expire") => {
             s.open_pages.clear();
@@ -512,12 +514,18 @@ async fn the_plan_has_stripes_prices() {
     let b = billed().await;
     let plan = || call(&b.server, "GET", "billing/plan", None, Value::Null);
     b.down(Some(500));
-    let (status, body) = plan().await;
-    assert_eq!(
-        (status, &body["error"]),
-        (502, &json!("billing_unavailable"))
-    );
+    b.calls();
+    for _ in 0..3 {
+        let (status, body) = plan().await;
+        assert_eq!(
+            (status, &body["error"]),
+            (502, &json!("billing_unavailable"))
+        );
+    }
+    // Strangers can't make it ask Stripe over and over.
+    assert_eq!(b.calls().len(), 1);
     b.down(None);
+    b.clock.advance(Duration::from_secs(61));
     let wanted = json!({
         "month": { "amount": 299, "currency": "usd" },
         "year": { "amount": 2999, "currency": "usd" },
@@ -606,6 +614,10 @@ async fn the_portal_opens_at_the_step_asked_for() {
     assert_eq!(step(&forms[0]).as_deref(), Some("payment_method_update"));
     let (_, forms) = open(Value::Null).await;
     assert_eq!(step(&forms[0]), None);
+    let bare = reqwest::Client::new()
+        .post(format!("{}/account/api/billing/portal", b.server.base))
+        .bearer_auth(&token);
+    assert_eq!(bare.send().await.unwrap().status(), 200);
     assert_eq!(open(json!("other")).await.0, 400);
 
     // Cancelled in another tab a moment ago: the plain page, not an error.

@@ -275,6 +275,19 @@ pub(crate) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiE
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad_request"))
 }
 
+/// [`read_json`]; no body is `T`'s default.
+pub(crate) async fn read_json_or_default<T: DeserializeOwned + Default>(
+    body: Body,
+) -> Result<T, ApiError> {
+    let bytes = axum::body::to_bytes(body, MAX_BODY)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"))?;
+    match bytes.is_empty() {
+        true => Ok(T::default()),
+        false => read_json(Body::from(bytes)).await,
+    }
+}
+
 /// The client's IP for rate limits: the rightmost `X-Forwarded-For` entry
 /// with `TRUST_FORWARDED`, else the socket peer. IPv6 addresses are keyed by
 /// their /64 (`2001:db8:1:2::/64`), IPv4-mapped ones as IPv4; a forwarded

@@ -26,7 +26,9 @@ use tokio::sync::OwnedRwLockWriteGuard;
 use tracing::{info, warn};
 
 use crate::AppState;
-use crate::accounts::api::{ApiError, ApiResult, client_ip, device_caller, limit, read_json};
+use crate::accounts::api::{
+    ApiError, ApiResult, client_ip, device_caller, limit, read_json, read_json_or_default,
+};
 use crate::accounts::db::{Account, Billing, DbError};
 use crate::config::StripeConfig;
 use crate::gate::json_response;
@@ -47,8 +49,14 @@ pub(crate) struct Service {
     /// One at a time per account (by its `uid`), so that an older answer
     /// never replaces a newer one, and two checkouts don't both go ahead.
     locks: ClientLocks,
-    /// Stripe's two prices, as [`plan`] shows them, and when they were asked for.
-    prices: tokio::sync::Mutex<Option<(i64, Value)>>,
+    prices: tokio::sync::Mutex<Prices>,
+}
+
+/// Stripe's two prices, as [`plan`] shows them, and when to ask again.
+#[derive(Default)]
+struct Prices {
+    ask_at: i64,
+    prices: Option<Value>,
 }
 
 impl Service {
@@ -410,50 +418,50 @@ async fn cancel_all(service: &Service, customer: &str) -> Result<(), StripeError
 }
 
 /// The monthly and yearly price as Stripe has them: `{month: {amount, currency},
-/// year: {…}}`, the amount in the currency's smallest unit. Asked for once an
-/// hour; if that fails, the last answer stays, and it is tried again in five
-/// minutes.
-async fn prices(state: &AppState, service: &Service) -> Result<Value, StripeError> {
+/// year: {…}}`, the amount in the currency's smallest unit. Anyone can ask, so
+/// Stripe is asked once an hour, and once a minute while that fails; meanwhile
+/// the last answer stays, if there is one.
+async fn prices(state: &AppState, service: &Service) -> Option<Value> {
     let now = state.now_ms();
     let mut kept = service.prices.lock().await;
-    if let Some((at, prices)) = &*kept
-        && (now - at).abs() < HOUR_MS
-    {
-        return Ok(prices.clone());
+    if now < kept.ask_at && kept.ask_at - now <= HOUR_MS {
+        return kept.prices.clone();
     }
+    match ask_prices(service).await {
+        Ok(prices) => {
+            *kept = Prices {
+                ask_at: now + HOUR_MS,
+                prices: Some(prices),
+            }
+        }
+        Err(e) => {
+            warn!(error = %e, "billing: asking for the prices failed");
+            kept.ask_at = now + MINUTE.as_millis() as i64;
+        }
+    }
+    kept.prices.clone()
+}
+
+async fn ask_prices(service: &Service) -> Result<Value, StripeError> {
     let cfg = &service.cfg;
-    let asked = async {
-        let mut prices = json!({});
-        for (interval, id) in [("month", &cfg.price_month), ("year", &cfg.price_year)] {
-            let price = service.client.get(&format!("prices/{id}"), &[]).await?;
-            let (amount, currency) = (&price["unit_amount"], &price["currency"]);
-            if !amount.is_i64() || !currency.is_string() {
-                return Err(StripeError::unreadable());
-            }
-            if price["recurring"]["interval"] != interval {
-                warn!(
-                    price = id,
-                    "billing: this price isn't charged every {interval}"
-                );
-                return Err(StripeError::unreadable());
-            }
-            prices[interval] = json!({ "amount": amount, "currency": currency });
+    let mut prices = json!({});
+    for (interval, id) in [("month", &cfg.price_month), ("year", &cfg.price_year)] {
+        let price = service.client.get(&format!("prices/{id}"), &[]).await?;
+        let (amount, currency) = (&price["unit_amount"], &price["currency"]);
+        let every = &price["recurring"];
+        if every["interval"] != interval || every["interval_count"] != 1 {
+            warn!(
+                price = id,
+                "billing: this price isn't charged every {interval}"
+            );
+            return Err(StripeError::unreadable());
         }
-        Ok(prices)
-    };
-    match (asked.await, &*kept) {
-        (Ok(prices), _) => {
-            *kept = Some((now, prices.clone()));
-            Ok(prices)
+        if !amount.is_i64() || !currency.is_string() {
+            return Err(StripeError::unreadable());
         }
-        (Err(e), Some((_, prices))) => {
-            warn!(error = %e, "billing: asking for the prices failed; the last ones stay");
-            let prices = prices.clone();
-            *kept = Some((now - HOUR_MS + 5 * 60 * 1000, prices.clone()));
-            Ok(prices)
-        }
-        (Err(e), None) => Err(e),
+        prices[interval] = json!({ "amount": amount, "currency": currency });
     }
+    Ok(prices)
 }
 
 /// `GET billing/plan`, for anyone: what the plan page says.
@@ -461,7 +469,8 @@ pub(crate) async fn plan(State(state): State<Arc<AppState>>, req: Request) -> Ap
     let service = service(&state)?;
     let ip = client_ip(state.cfg.trust_forwarded, req.headers(), req.extensions());
     limit(&state, &format!("plan:{ip}"), 60, MINUTE)?;
-    let mut plan = prices(&state, service).await.map_err(Failed::from)?;
+    let unavailable = || ApiError::new(StatusCode::BAD_GATEWAY, "billing_unavailable");
+    let mut plan = prices(&state, service).await.ok_or_else(unavailable)?;
     let cfg = &service.cfg;
     plan["trial_days"] = json!(cfg.trial_days);
     plan["refund_days"] = json!(cfg.refund_days);
@@ -831,7 +840,7 @@ pub(crate) async fn checkout(
     page(&made)
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct PortalBody {
     open: Option<Open>,
 }
@@ -854,7 +863,7 @@ pub(crate) async fn portal(
 ) -> ApiResult {
     let service = service(&state)?;
     let account = begin(&state, &headers).await?;
-    let PortalBody { open } = read_json(body).await?;
+    let PortalBody { open } = read_json_or_default(body).await?;
     let (_guard, account) = lock_or_refuse(&state, service, &account).await?;
     let Some(customer) = &account.billing.customer else {
         return Err(ApiError::new(StatusCode::CONFLICT, "no_subscription"));
@@ -876,7 +885,10 @@ pub(crate) async fn portal(
     let made = match post(&form).await {
         // It ended, or is to end, since Stripe was last asked: the plain page
         // shows that.
-        Err(e) if e.status == Some(400) && form.len() > plain.len() => post(&plain).await,
+        Err(e) if e.status == Some(400) && form.len() > plain.len() => {
+            warn!(error = %e, "billing: the portal didn't open at its step; opening its first page");
+            post(&plain).await
+        }
         made => made,
     };
     page(&made.map_err(Failed::from)?)
