@@ -1,0 +1,10 @@
+// Cloudflare builds and publishes the site on every push to main (Workers Builds: root directory apps/site,
+// build command "npm run build", deploy command "npx wrangler@4 deploy"). Static files only, no Worker code.
+{
+  "name": "velvet-site",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "get.velvettasks.app", "custom_domain": true }],
+  "assets": { "directory": "./out", "not_found_handling": "404-page" }
+}
