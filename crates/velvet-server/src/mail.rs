@@ -121,6 +121,57 @@ pub fn verify_mail(web_url: &str, token: &str) -> (&'static str, String) {
     )
 }
 
+const NOT_YOU: &str = "If this wasn't you, change your password.";
+
+/// Two-step sign-in was turned on or, with `replaced`, moved to another app.
+pub fn second_step_on(replaced: bool) -> (&'static str, String) {
+    let done = if replaced {
+        "Two-step sign-in for Velvet now uses another authenticator app."
+    } else {
+        "Two-step sign-in is on for your Velvet account. Keep your recovery codes somewhere safe."
+    };
+    (
+        "Two-step sign-in changed for Velvet",
+        format!("{done}\n\n{NOT_YOU}\n"),
+    )
+}
+
+/// Two-step sign-in was turned off.
+pub fn second_step_off() -> (&'static str, String) {
+    (
+        "Two-step sign-in is off for Velvet",
+        format!("Your Velvet account now needs only your password to sign in.\n\n{NOT_YOU}\n"),
+    )
+}
+
+/// The recovery codes were replaced.
+pub fn new_recovery_codes() -> (&'static str, String) {
+    (
+        "New recovery codes for Velvet",
+        format!("You made new recovery codes. The old ones no longer work.\n\n{NOT_YOU}\n"),
+    )
+}
+
+/// Someone signed in with a recovery code; `left` are unused.
+pub fn recovery_code_used(left: u32) -> (&'static str, String) {
+    (
+        "A Velvet recovery code was used",
+        format!(
+            "Someone signed in to your Velvet account with a recovery code. You have {left} left.\n\n{NOT_YOU}\n"
+        ),
+    )
+}
+
+/// Wrong codes kept coming after the right password.
+pub fn wrong_codes() -> (&'static str, String) {
+    (
+        "Someone may have your Velvet password",
+        format!(
+            "Someone entered your Velvet password, then several wrong sign-in codes. They didn't get in.\n\n{NOT_YOU}\n"
+        ),
+    )
+}
+
 /// Subject and body of a password reset mail.
 pub fn reset_mail(web_url: &str, token: &str) -> (&'static str, String) {
     let link = reset_link(web_url, token);

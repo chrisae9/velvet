@@ -389,7 +389,14 @@ async fn token_scopes_are_enforced() {
     fields.sort();
     assert_eq!(
         fields,
-        ["client_id", "email", "email_verified", "key_format", "uid"]
+        [
+            "client_id",
+            "email",
+            "email_verified",
+            "key_format",
+            "second_step",
+            "uid"
+        ]
     );
     let new: velvet_core::account::Me = serde_json::from_value(me.body.clone()).unwrap();
     assert_eq!(new.email, "ana@example.com");

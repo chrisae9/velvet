@@ -46,6 +46,14 @@ impl RateLimiter {
         self.check_at(key, limit, window, Instant::now())
     }
 
+    /// Takes back one try that [`RateLimiter::check`] counted: it was fine.
+    pub(crate) fn uncount(&self, key: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(w) = inner.windows.get_mut(key) {
+            w.count = w.count.saturating_sub(1);
+        }
+    }
+
     fn check_at(&self, key: &str, limit: u32, window: Duration, now: Instant) -> bool {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if now.duration_since(inner.pruned) >= PRUNE_EVERY {
