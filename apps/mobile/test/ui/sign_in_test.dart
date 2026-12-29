@@ -86,6 +86,7 @@ void main() {
     final code = find.byKey(const ValueKey('second-step-code'));
     expect(code, findsOneWidget);
     expect(find.text('Two-step sign-in'), findsOneWidget);
+    expect(find.textContaining('Set up with a code'), findsOneWidget);
     expect(find.text(required.message), findsNothing);
     expect(_enabled(tester, _submit), isFalse);
 
