@@ -211,8 +211,10 @@ test("a wrong number or a no links nothing", async ({ freshPage: a }) => {
       const number = await b.getByTestId("link-number").innerText();
       const ask = setup.getByRole("group", { name: "Link this device?" });
       if (wrong) {
-        await expect(ask.getByRole("button", { name: /^\d\d$/ })).toHaveCount(3);
-        const numbers = await ask.getByRole("button", { name: /^\d\d$/ }).allInnerTexts();
+        const buttons = ask.getByRole("button", { name: /^\d\d$/ });
+        await expect(buttons).toHaveCount(3);
+        // One by one: Playwright's allInnerTexts crashes the page here in Firefox.
+        const numbers = [await buttons.nth(0).innerText(), await buttons.nth(1).innerText()];
         await ask.getByRole("button", { name: numbers.find((n) => n !== number)!, exact: true }).click();
         await expect(setup.getByRole("alert")).toContainText("That's not the number on the new device");
       } else await ask.getByRole("button", { name: "Don't link" }).click();
