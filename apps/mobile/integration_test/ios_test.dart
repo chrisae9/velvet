@@ -35,9 +35,16 @@ Future<void> _until(
   }
 }
 
+/// One pump is one frame: too few for a new screen and what it loads.
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 15; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 /// The host takes a picture of the simulator, then removes the marker.
 Future<void> _picture(WidgetTester tester, String name) async {
-  await tester.pump(const Duration(seconds: 1));
+  await _settle(tester);
   final dir = await getApplicationSupportDirectory();
   await marker('shot-$name');
   final f = File('${dir.path}/e2e-shot-$name');
@@ -89,7 +96,7 @@ void main() {
 
     // Through the screen.
     await tester.tap(add);
-    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
     await tester.enterText(find.byType(TextField).first, 'Buy oat milk');
     await _picture(tester, '2-new-task');
     await tester.tap(find.text('Save'));
@@ -155,13 +162,13 @@ void main() {
       ('/settings/account', '6-account'),
     ]) {
       unawaited(router.push(path));
-      await tester.pump(const Duration(seconds: 2));
+      await _settle(tester);
       await _picture(tester, name);
       router.go('/');
-      await tester.pump(const Duration(seconds: 1));
+      await _settle(tester);
     }
     unawaited(router.push('/settings'));
-    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
     expect(find.text('Instant sync'), findsNothing);
     await tester.scrollUntilVisible(
       find.text('Open-source licenses'),
@@ -172,10 +179,11 @@ void main() {
     await _picture(tester, '7-about');
 
     unawaited(router.push('/settings/permissions'));
-    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
     expect(find.text('Battery'), findsNothing);
-    // The provisional permission from above counts.
-    expect(find.textContaining('Allowed. Shows your reminders'), findsOne);
+    // The provisional permission doesn't count, so there is a button, and iOS
+    // asks. Last, because its question stays on top of the app.
+    await tester.tap(find.text('Allow'));
     await _picture(tester, '8-permissions');
   }, timeout: const Timeout(Duration(minutes: 8)));
 }

@@ -1026,8 +1026,6 @@ jobs:
             echo "== $b"; nm -u "$b" 2>/dev/null | grep -E '_(f?l?stat(at)?(64)?|getattrlist.*|fgetattrlist|f?statv?fs|mach_absolute_time)$' || true
           done
           plutil -p "$A/Info.plist"
-          xcodebuild -help | grep -A200 'Available keys for -exportOptionsPlist'
-          xcodebuild -help | grep -iE 'authenticationKey|allowProvisioningUpdates'
       - name: Server log
         if: always()
         run: cat "$RUNNER_TEMP/velvet-server.log" || true
