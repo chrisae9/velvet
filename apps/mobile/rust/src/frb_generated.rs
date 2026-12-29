@@ -787,6 +787,7 @@ fn wire__crate__api__account__login_impl(
             let api_email = <String>::sse_decode(&mut deserializer);
             let api_password = <String>::sse_decode(&mut deserializer);
             let api_device_name = <String>::sse_decode(&mut deserializer);
+            let api_code = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::types::BridgeError>(
@@ -796,6 +797,7 @@ fn wire__crate__api__account__login_impl(
                             api_email,
                             api_password,
                             api_device_name,
+                            api_code,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)

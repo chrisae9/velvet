@@ -307,7 +307,22 @@ pub async fn login(engine: &Engine, dir: &Path, json: bool, args: LoginArgs) -> 
     };
     let device = args.device_name.clone().unwrap_or_else(default_device_name);
     let api = api(&server)?;
-    let signed = match api.login(&email, &password, &device, None).await {
+    let mut signed = api.login(&email, &password, &device, None).await;
+    if let Err(VelvetError::Account { code, .. }) = &signed
+        && code == "second_step_required"
+    {
+        let label = "Code from your authenticator app, or a recovery code: ";
+        let code = if args.key_stdin {
+            match prompt::tty_secret(label)? {
+                Some(c) => c,
+                None => prompt::stdin_secret(label)?,
+            }
+        } else {
+            prompt::line(label)?
+        };
+        signed = api.login(&email, &password, &device, Some(&code)).await;
+    }
+    let signed = match signed {
         Ok(s) => s,
         Err(e) => return Err(login_error(&api, e).await),
     };

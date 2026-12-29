@@ -113,6 +113,10 @@ class _SignInFlowState extends State<SignInFlow> {
   final _password = TextEditingController();
   final _invite = TextEditingController();
   final _code = TextEditingController();
+  final _secondCode = TextEditingController();
+
+  /// The password was right; the account asks for a code too.
+  bool _second = false;
   final _serverFocus = FocusNode();
 
   /// What the server in the field offers (signup policy, SMTP), and for which
@@ -162,6 +166,7 @@ class _SignInFlowState extends State<SignInFlow> {
     _password.dispose();
     _invite.dispose();
     _code.dispose();
+    _secondCode.dispose();
     _serverFocus.dispose();
     super.dispose();
   }
@@ -258,6 +263,11 @@ class _SignInFlowState extends State<SignInFlow> {
       if (mounted) _land(next);
     } on Object catch (e) {
       if (mine != _gen || !mounted) return;
+      if (e is VelvetException && e.code == 'second_step_required') {
+        _secondCode.clear();
+        setState(() => _second = true);
+        return;
+      }
       // A mistyped or wrong key keeps the key step (and its session); any
       // other failure ended the sign-in.
       final kind = e is VelvetException ? e.kind : null;
@@ -297,6 +307,15 @@ class _SignInFlowState extends State<SignInFlow> {
         _busy = false;
         _error = null;
         _step = null;
+        _second = false;
+      });
+      return;
+    }
+    if (_second) {
+      setState(() {
+        _busy = false;
+        _error = null;
+        _second = false;
       });
       return;
     }
@@ -325,7 +344,8 @@ class _SignInFlowState extends State<SignInFlow> {
   }
 
   String get _title => switch (_form) {
-    SignInStart.signIn => 'Sign in',
+    SignInStart.signIn =>
+      _second && _step == null ? 'Two-step sign-in' : 'Sign in',
     SignInStart.create => 'Create account',
     SignInStart.code => 'Set up with a code',
   };
@@ -502,7 +522,49 @@ class _SignInFlowState extends State<SignInFlow> {
     ];
   }
 
+  List<Widget> _secondForm() {
+    void submit() {
+      final (server, email) = (_server.text, _email.text.trim());
+      final (password, code) = (_password.text, _secondCode.text);
+      _run((s) => s.login(server, email, password, code));
+    }
+
+    final canSubmit = !_busy && _secondCode.text.trim().isNotEmpty;
+    return [
+      const Text(
+        'Enter the code from your authenticator app, or a recovery code.',
+      ),
+      _gap,
+      TextField(
+        key: const ValueKey('second-step-code'),
+        controller: _secondCode,
+        enabled: !_busy,
+        autofocus: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        autofillHints: const [AutofillHints.oneTimeCode],
+        decoration: const InputDecoration(
+          labelText: 'Code',
+          border: OutlineInputBorder(),
+        ),
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) {
+          if (canSubmit) submit();
+        },
+      ),
+      ..._feedback('Signing in…'),
+      _buttons(
+        FilledButton(
+          key: const ValueKey('signin-submit'),
+          onPressed: canSubmit ? submit : null,
+          child: const Text('Sign in'),
+        ),
+      ),
+    ];
+  }
+
   List<Widget> _signInForm() {
+    if (_second) return _secondForm();
     final email = _email.text.trim();
     final canSubmit = !_busy && email.isNotEmpty && _password.text.isNotEmpty;
     return [

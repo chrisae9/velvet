@@ -611,7 +611,7 @@ mod tests {
         send(super::super::keys::check_moved_session(cfg()));
         send(a::account_info(s()));
         send(a::signup(s(), s(), s(), s(), None));
-        send(a::login(s(), s(), s(), s()));
+        send(a::login(s(), s(), s(), s(), None));
         send(a::redeem(s(), s(), s()));
         send(a::logout(s(), s()));
         send(a::me(s(), s(), s()));

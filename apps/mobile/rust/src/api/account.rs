@@ -70,16 +70,18 @@ pub async fn signup(
     .await
 }
 
+/// `code`: the second step's.
 pub async fn login(
     server: String,
     email: String,
     password: String,
     device_name: String,
+    code: Option<String>,
 ) -> BridgeResult<SignedInDto> {
     let api = server_api(&server)?;
     on_own_thread(move || async move {
         Ok(api
-            .login(&email, &password, &device_name, None)
+            .login(&email, &password, &device_name, code.as_deref())
             .await?
             .into())
     })

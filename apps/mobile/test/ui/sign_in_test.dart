@@ -60,6 +60,57 @@ Future<void> _fill(
 }
 
 void main() {
+  testWidgets("an account with two-step sign-in asks for the code", (
+    tester,
+  ) async {
+    const required = VelvetException(
+      'account',
+      'Enter the code from your authenticator app.',
+      code: 'second_step_required',
+    );
+    final engine = _engine()
+      ..fail('login', required)
+      ..fail('login', required)
+      ..fail(
+        'login',
+        const VelvetException(
+          'account',
+          "That code isn't right.",
+          code: 'wrong_code',
+        ),
+      );
+    await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    final code = find.byKey(const ValueKey('second-step-code'));
+    expect(code, findsOneWidget);
+    expect(find.text('Two-step sign-in'), findsOneWidget);
+    expect(find.text(required.message), findsNothing);
+    expect(_enabled(tester, _submit), isFalse);
+
+    // Back returns to the password.
+    await _tapText(tester, 'Back');
+    expect(_text(tester, _password), 'correct horse battery');
+    await _tap(tester, _submit);
+
+    await tester.enterText(code, '123456');
+    await tester.pumpAndSettle();
+    await _tap(tester, _submit);
+    expect(find.text("That code isn't right."), findsOneWidget);
+    await tester.enterText(code, 'abcde-fghij');
+    await tester.pumpAndSettle();
+    await _tap(tester, _submit);
+    expect(code, findsNothing);
+    expect(find.text('Two-step sign-in'), findsNothing);
+    expect(engine.callsTo('login').map((c) => c.args['code']), [
+      null,
+      null,
+      '123456',
+      'abcde-fghij',
+    ]);
+  });
+
   testWidgets('welcome offers create, sign in, code and local only', (
     tester,
   ) async {

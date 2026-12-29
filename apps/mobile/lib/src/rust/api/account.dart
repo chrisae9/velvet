@@ -29,16 +29,19 @@ Future<SignedInDto> signup({
   invite: invite,
 );
 
+/// `code`: the second step's.
 Future<SignedInDto> login({
   required String server,
   required String email,
   required String password,
   required String deviceName,
+  String? code,
 }) => RustLib.instance.api.crateApiAccountLogin(
   server: server,
   email: email,
   password: password,
   deviceName: deviceName,
+  code: code,
 );
 
 /// A session from a pairing code's grant.
