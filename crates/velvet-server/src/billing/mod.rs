@@ -232,6 +232,67 @@ async fn first_payment(service: &Service, customer: &str) -> Result<Option<i64>,
     Ok(at.min().map(|s| s * 1000))
 }
 
+/// Whether the last payment for `subscription` was refunded in full.
+async fn refunded(
+    service: &Service,
+    customer: &str,
+    subscription: &str,
+) -> Result<bool, StripeError> {
+    let query = [
+        ("subscription", subscription),
+        ("status", "paid"),
+        ("limit", "1"),
+        ("expand[]", "data.payments"),
+    ];
+    let newest = service.client.get("invoices", &query).await?;
+    let payments = &newest["data"][0]["payments"]["data"];
+    let payments: Vec<&str> = payments
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter(|p| p["status"] == "paid")
+        .filter_map(|p| p["payment"]["payment_intent"].as_str())
+        .collect();
+    // Nothing was charged: a trial, or a free account.
+    if payments.is_empty() {
+        return Ok(false);
+    }
+    let query = [("customer", customer), ("limit", "100")];
+    let charges = service.client.get("charges", &query).await?;
+    let charges = charges["data"].as_array().map_or(&[][..], Vec::as_slice);
+    // Stripe says `refunded` only once all of it is. A payment has failed
+    // charges too, for each card that was refused.
+    Ok(payments.iter().all(|payment| {
+        charges
+            .iter()
+            .any(|c| c["payment_intent"] == *payment && c["refunded"] == true)
+    }))
+}
+
+/// Cancels `account`'s subscription if its last payment was refunded in full:
+/// Stripe keeps it running and would charge again. Stripe refunds on its own
+/// too, as the seller. Call it holding the account's lock, right after [`ask`].
+async fn end_refunded(state: &AppState, service: &Service, account: Account) -> Result<(), Failed> {
+    let b = &account.billing;
+    let (Some(customer), Some(subscription)) = (&b.customer, &b.subscription) else {
+        return Ok(());
+    };
+    if b.status.as_deref() != Some("active")
+        || b.free
+        || !refunded(service, customer, subscription).await?
+    {
+        return Ok(());
+    }
+    let path = format!("subscriptions/{subscription}");
+    service.client.delete(&path).await?;
+    info!(
+        account = account.id,
+        "billing: the last payment was refunded; the subscription is cancelled"
+    );
+    ask(state, service, account).await?;
+    Ok(())
+}
+
 /// Asks Stripe about `account`'s customer and stores the answer. Call it
 /// holding the account's lock.
 async fn ask(state: &AppState, service: &Service, account: Account) -> Result<Account, Failed> {
@@ -273,14 +334,16 @@ async fn lock(
     Ok(account.map(|a| (guard, a)))
 }
 
-/// Asks Stripe what `account` has paid for and stores the answer.
+/// Asks Stripe what `account` has paid for and stores the answer. A refunded
+/// subscription is cancelled.
 pub(crate) async fn refresh(
     state: &AppState,
     service: &Service,
     account: &Account,
 ) -> Result<(), Failed> {
     if let Some((_guard, account)) = lock(state, service, account).await? {
-        ask(state, service, account).await?;
+        let account = ask(state, service, account).await?;
+        end_refunded(state, service, account).await?;
     }
     Ok(())
 }

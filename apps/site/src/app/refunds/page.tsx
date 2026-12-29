@@ -31,7 +31,7 @@ export default function Refunds() {
         </li>
       </ul>
       <p>
-        To ask, choose Get a refund next to your subscription in Settings, email <Email /> or contact Link. The money goes back to the card or account you paid with.
+        To ask, choose Get a refund next to your subscription in Settings, email <Email /> or contact Link. The money goes back to the card or account you paid with, and your subscription ends.
       </p>
 
       <h2>If you live in the EU or UK</h2>

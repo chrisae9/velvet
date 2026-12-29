@@ -32,6 +32,9 @@ struct Fake {
     subscriptions: Vec<Value>,
     /// Paid invoices: amount and time in seconds.
     invoices: Vec<(i64, i64)>,
+    /// Charges: their payment and whether all of it was refunded. The newest
+    /// invoice was paid with `pi_new`, if there is any.
+    charges: Vec<(&'static str, bool)>,
     open_pages: Vec<String>,
     calls: Vec<(String, HashMap<String, String>)>,
     /// Answer every call with this status.
@@ -111,6 +114,22 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
             sub
         }
         "GET subscriptions" => json!({ "data": s.subscriptions }),
+        "GET invoices" if form.contains_key("subscription") => {
+            assert_eq!(form["subscription"], "sub_1");
+            assert_eq!((&*form["status"], &*form["limit"]), ("paid", "1"));
+            assert_eq!(form["expand[]"], "data.payments");
+            let payment = json!({ "status": "paid", "payment": { "type": "payment_intent", "payment_intent": "pi_new" } });
+            let payments = if s.charges.is_empty() {
+                vec![]
+            } else {
+                vec![payment]
+            };
+            json!({ "data": [{ "payments": { "data": payments } }] })
+        }
+        "GET charges" => {
+            let charge = |(payment, refunded): &(&str, bool)| json!({ "payment_intent": payment, "refunded": refunded });
+            json!({ "data": s.charges.iter().map(charge).collect::<Vec<_>>() })
+        }
         "GET invoices" => {
             let invoice = |(paid, at): &(i64, i64)| json!({ "amount_paid": paid, "status_transitions": { "paid_at": at } });
             json!({ "data": s.invoices.iter().map(invoice).collect::<Vec<_>>() })
@@ -827,6 +846,68 @@ async fn a_webhook_only_makes_the_server_ask() {
         assert_eq!(b.event("invoice", id).await, 200);
     }
     assert!(b.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_full_refund_of_the_last_payment_cancels() {
+    let until = now_ms() + 20 * DAY_MS;
+    let cancelled = |b: &Billed| b.calls().iter().any(|(c, _)| c.starts_with("DELETE"));
+    // Not refunded, in part, or an earlier payment; the newest with a card
+    // that was refused first.
+    for charges in [
+        vec![],
+        vec![("pi_new", false)],
+        vec![("pi_new", false), ("pi_old", true)],
+        vec![("pi_old", true)],
+    ] {
+        let b = billed().await;
+        let (_, token) = b.subscribed(subscription("active", until)).await;
+        b.stripe.lock().unwrap().charges = charges;
+        assert_eq!(b.event("charge", "cus_1").await, 200);
+        assert!(!cancelled(&b));
+        assert_eq!(b.me(&token).await["status"], "active");
+    }
+    // By webhook, and without one within a day.
+    for webhook in [true, false] {
+        let b = billed().await;
+        let (_, token) = b.subscribed(subscription("active", until)).await;
+        b.stripe.lock().unwrap().charges = vec![("pi_new", false), ("pi_new", true)];
+        if webhook {
+            assert_eq!(b.event("charge", "cus_1").await, 200);
+        } else {
+            b.clock.advance(DAY + Duration::from_secs(1));
+            b.server.service.sweep().await;
+        }
+        assert!(cancelled(&b));
+        assert_eq!(b.me(&token).await["status"], "canceled");
+        // Once.
+        if webhook {
+            assert_eq!(b.event("charge", "cus_1").await, 200);
+            assert!(!cancelled(&b));
+        }
+    }
+    // A free account and a trial are left alone.
+    for sub in [free(until, "free1"), subscription("trialing", until)] {
+        let b = billed().await;
+        b.subscribed(sub).await;
+        b.stripe.lock().unwrap().charges = vec![("pi_new", true)];
+        assert_eq!(b.event("charge", "cus_1").await, 200);
+        assert!(!cancelled(&b));
+    }
+}
+
+#[tokio::test]
+async fn a_refund_that_couldnt_cancel_is_tried_again() {
+    let b = billed().await;
+    let sub = subscription("active", now_ms() + 20 * DAY_MS);
+    let (_, token) = b.subscribed(sub).await;
+    b.stripe.lock().unwrap().charges = vec![("pi_new", true)];
+    b.stripe.lock().unwrap().keeps = true;
+    assert_eq!(b.event("charge", "cus_1").await, 500);
+    assert_eq!(b.me(&token).await["status"], "active");
+    b.stripe.lock().unwrap().keeps = false;
+    assert_eq!(b.event("charge", "cus_1").await, 200);
+    assert_eq!(b.me(&token).await["status"], "canceled");
 }
 
 #[tokio::test]
