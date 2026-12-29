@@ -531,6 +531,7 @@ mod tests {
         let bad_token = futures::executor::block_on(me(
             "https://tasks.example.test".into(),
             "short-token-value".into(),
+            "UTC".into(),
         ))
         .unwrap_err();
         assert_eq!(bad_token.kind, "invalid_input");
