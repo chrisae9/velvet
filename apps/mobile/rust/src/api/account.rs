@@ -100,10 +100,13 @@ pub async fn logout(server: String, token: String) -> BridgeResult<()> {
     on_own_thread(move || async move { Ok(api.logout(&s).await?) }).await
 }
 
-pub async fn me(server: String, token: String) -> BridgeResult<MeDto> {
+/// `tz`: the zone the subscription's dates are said in.
+pub async fn me(server: String, token: String, tz: String) -> BridgeResult<MeDto> {
+    // Only for dates in a sentence: an unknown zone mustn't fail a sign-in.
+    let tz = parse_tz(&tz).unwrap_or(chrono_tz::UTC);
     let api = server_api(&server)?;
     let s = session(token)?;
-    on_own_thread(move || async move { Ok(api.me(&s).await?.into()) }).await
+    on_own_thread(move || async move { Ok(MeDto::new(api.me(&s).await?, tz)) }).await
 }
 
 /// The account's sessions: devices and agent tokens.
@@ -529,6 +532,7 @@ mod tests {
         let bad_token = futures::executor::block_on(me(
             "https://tasks.example.test".into(),
             "short-token-value".into(),
+            "UTC".into(),
         ))
         .unwrap_err();
         assert_eq!(bad_token.kind, "invalid_input");

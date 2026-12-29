@@ -26,6 +26,7 @@ pub mod rotation;
 pub mod search;
 pub mod store;
 pub mod strength;
+pub mod subscription;
 pub mod successor;
 pub mod sync;
 pub mod tags;

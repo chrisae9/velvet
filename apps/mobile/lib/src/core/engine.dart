@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../rust/api/account.dart' as account;
 import '../rust/api/engine.dart' as rust;
@@ -480,8 +481,9 @@ class RustEngineApi implements EngineApi {
       _guardAsync(() => account.pushUnregister(server: server, token: token));
 
   @override
-  Future<MeDto> me(String server, String token) =>
-      _guardAsync(() => account.me(server: server, token: token));
+  Future<MeDto> me(String server, String token) => _guardAsync(
+    () => account.me(server: server, token: token, tz: tz.local.name),
+  );
 
   @override
   Future<List<SessionInfoDto>> sessions(String server, String token) =>

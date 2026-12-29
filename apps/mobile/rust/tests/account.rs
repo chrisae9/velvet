@@ -159,7 +159,9 @@ async fn account_session_sync_and_rotation() {
         sync_session(other_bridge_cfg).await.unwrap_err().kind,
         "signed_out"
     );
-    let now = me(server.clone(), signed.token.clone()).await.unwrap();
+    let now = me(server.clone(), signed.token.clone(), "UTC".into())
+        .await
+        .unwrap();
     assert_eq!(now.client_id, pending.client_id);
     assert_eq!(now.email, email);
 

@@ -33,6 +33,7 @@ import 'change_password_screen.dart'
 import 'key_panel.dart';
 import 'pair_panel.dart';
 import 'password_prompt.dart';
+import 'subscription_panel.dart';
 import 'token_screen.dart' show scopesText, tokenExpiryText;
 
 /// The confirmation of removing this device's data; [pendingKey]: the device
@@ -156,6 +157,9 @@ class _AccountScreenState extends State<AccountScreen> {
 
   /// A password change signed Taskwarrior out.
   bool _taskwarriorOut = false;
+
+  /// Delete account waits for the server's answer.
+  bool _asking = false;
 
   /// Signing out or deleting from here: this screen leaves by itself.
   bool _leaving = false;
@@ -325,13 +329,33 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _delete() async {
     final accounts = VelvetScope.of(context).accounts;
+    // Asked now: they may have subscribed since the screen opened. Without an
+    // answer nothing is deleted.
+    setState(() {
+      _error = null;
+      _asking = true;
+    });
+    String? warning;
+    try {
+      warning = (await accounts.me()).subscription?.deleteWarning;
+    } on Object catch (e) {
+      // An unconfirmed address has no subscription, and can't ask.
+      if (e is! VelvetException || e.kind != 'email_unconfirmed') {
+        if (mounted) setState(() => _error = passwordErrorText(e));
+        return;
+      }
+    } finally {
+      if (mounted) setState(() => _asking = false);
+    }
+    if (!mounted) return;
     _leaving = true;
     final ok = await showPasswordPrompt(
       context,
       title: 'Delete account?',
       message:
           "The server's copy of every task is deleted. This device keeps its "
-          'tasks, on this device only. Export them first if you want a copy.',
+          'tasks, on this device only. Export them first if you want a copy.'
+          '${warning == null ? '' : '\n\n$warning'}',
       confirmLabel: 'Delete account',
       destructive: true,
       extra: const ExportButton(),
@@ -397,6 +421,13 @@ class _AccountScreenState extends State<AccountScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ..._accountSection(context),
+            if (_me?.subscription case final s?) ...[
+              _Header('Subscription'),
+              SubscriptionPanel(
+                subscription: s,
+                onReturn: () => unawaited(_load()),
+              ),
+            ],
             ..._devicesSection(context),
             _Header('Encryption key'),
             // Keyed: the device rows above come and go (a replacement revokes
@@ -476,7 +507,7 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
           TextButton(
             style: danger,
-            onPressed: _account == null ? null : _delete,
+            onPressed: _account == null || _asking ? null : _delete,
             child: const Text('Delete account'),
           ),
         ],

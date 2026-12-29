@@ -614,7 +614,7 @@ mod tests {
         send(a::login(s(), s(), s(), s()));
         send(a::redeem(s(), s(), s()));
         send(a::logout(s(), s()));
-        send(a::me(s(), s()));
+        send(a::me(s(), s(), s()));
         send(a::sessions(s(), s()));
         send(a::revoke_session(s(), s(), 0));
         send(a::create_token(

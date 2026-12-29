@@ -300,6 +300,42 @@ void main() {
     expect(left, 1);
   });
 
+  testWidgets('without a subscription it offers the page, signed out', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..meResult = const MeDto(
+        email: 'me@example.com',
+        emailVerified: true,
+        clientId: 'fake-client',
+        keyFormat: 2,
+        subscription: SubscriptionDto(
+          text: 'Subscribe to sync.',
+          button: 'Subscribe',
+          page: 'https://velvet.example/#/billing',
+        ),
+      )
+      ..fail(
+        'probeSession',
+        const VelvetException('not_subscribed', 'refused'),
+      );
+    final io = FakeDeviceIo();
+    final app = await pumpVelvet(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      io: io,
+    );
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    expect(find.text('Subscribe to sync.'), findsOneWidget);
+    expect(engine.callsTo('logout'), hasLength(1));
+    expect(app.settings.mode, DeviceMode.welcome);
+    await _tapText(tester, 'Subscribe');
+    expect(io.opened, [Uri.parse('https://velvet.example/#/billing')]);
+  });
+
   testWidgets('a rejoin says how many changes it added', (tester) async {
     final engine = _engine()
       ..answer(

@@ -815,7 +815,8 @@ async fn a_webhook_only_makes_the_server_ask() {
                 "sync": "on", "sync_message": null,
                 "sync_off_on": day(until + 33 * DAY_MS), "delete_on": day(until + 93 * DAY_MS),
                 "delete_warning": "This also cancels your subscription now.",
-                "refund_policy": "https://example.com/refunds" })
+                "refund_policy": "https://example.com/refunds",
+                "page": format!("{WEB_URL}/#/billing") })
     );
     // Someone else's customer, or no customer at all.
     b.calls();

@@ -176,6 +176,7 @@ abstract class RustLibApi extends BaseApi {
   Future<MeDto> crateApiAccountMe({
     required String server,
     required String token,
+    required String tz,
   });
 
   String crateApiAccountNewKey();
@@ -1037,6 +1038,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<MeDto> crateApiAccountMe({
     required String server,
     required String token,
+    required String tz,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1044,6 +1046,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(server, serializer);
           sse_encode_String(token, serializer);
+          sse_encode_String(tz, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1056,14 +1059,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiAccountMeConstMeta,
-        argValues: [server, token],
+        argValues: [server, token, tz],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiAccountMeConstMeta =>
-      const TaskConstMeta(debugName: "me", argNames: ["server", "token"]);
+      const TaskConstMeta(debugName: "me", argNames: ["server", "token", "tz"]);
 
   @override
   String crateApiAccountNewKey() {
@@ -2554,6 +2557,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SubscriptionDto dco_decode_box_autoadd_subscription_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_subscription_dto(raw);
+  }
+
+  @protected
   TaskItemDto dco_decode_box_autoadd_task_item_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_task_item_dto(raw);
@@ -3016,14 +3025,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MeDto dco_decode_me_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return MeDto(
       email: dco_decode_String(arr[0]),
       emailVerified: dco_decode_bool(arr[1]),
       uid: dco_decode_opt_String(arr[2]),
       clientId: dco_decode_String(arr[3]),
       keyFormat: dco_decode_u_8(arr[4]),
+      subscription: dco_decode_opt_box_autoadd_subscription_dto(arr[5]),
     );
   }
 
@@ -3146,6 +3156,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RepeatRuleDto? dco_decode_opt_box_autoadd_repeat_rule_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_repeat_rule_dto(raw);
+  }
+
+  @protected
+  SubscriptionDto? dco_decode_opt_box_autoadd_subscription_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_subscription_dto(raw);
   }
 
   @protected
@@ -3558,6 +3574,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SubscriptionDto dco_decode_subscription_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SubscriptionDto(
+      text: dco_decode_String(arr[0]),
+      button: dco_decode_opt_String(arr[1]),
+      page: dco_decode_opt_String(arr[2]),
+      deleteWarning: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
   SyncFailureDto dco_decode_sync_failure_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3959,6 +3989,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_session_config_dto(deserializer));
+  }
+
+  @protected
+  SubscriptionDto sse_decode_box_autoadd_subscription_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_subscription_dto(deserializer));
   }
 
   @protected
@@ -4576,12 +4614,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_uid = sse_decode_opt_String(deserializer);
     var var_clientId = sse_decode_String(deserializer);
     var var_keyFormat = sse_decode_u_8(deserializer);
+    var var_subscription = sse_decode_opt_box_autoadd_subscription_dto(
+      deserializer,
+    );
     return MeDto(
       email: var_email,
       emailVerified: var_emailVerified,
       uid: var_uid,
       clientId: var_clientId,
       keyFormat: var_keyFormat,
+      subscription: var_subscription,
     );
   }
 
@@ -4750,6 +4792,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_repeat_rule_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  SubscriptionDto? sse_decode_opt_box_autoadd_subscription_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_subscription_dto(deserializer));
     } else {
       return null;
     }
@@ -5233,6 +5288,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SubscriptionDto sse_decode_subscription_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_String(deserializer);
+    var var_button = sse_decode_opt_String(deserializer);
+    var var_page = sse_decode_opt_String(deserializer);
+    var var_deleteWarning = sse_decode_opt_String(deserializer);
+    return SubscriptionDto(
+      text: var_text,
+      button: var_button,
+      page: var_page,
+      deleteWarning: var_deleteWarning,
+    );
+  }
+
+  @protected
   SyncFailureDto sse_decode_sync_failure_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_problem = sse_decode_sync_problem_dto(deserializer);
@@ -5699,6 +5769,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_session_config_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_subscription_dto(
+    SubscriptionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_subscription_dto(self, serializer);
   }
 
   @protected
@@ -6257,6 +6336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.uid, serializer);
     sse_encode_String(self.clientId, serializer);
     sse_encode_u_8(self.keyFormat, serializer);
+    sse_encode_opt_box_autoadd_subscription_dto(self.subscription, serializer);
   }
 
   @protected
@@ -6398,6 +6478,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_repeat_rule_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_subscription_dto(
+    SubscriptionDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_subscription_dto(self, serializer);
     }
   }
 
@@ -6799,6 +6892,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_8(self.score, serializer);
     sse_encode_opt_String(self.warning, serializer);
     sse_encode_list_String(self.suggestions, serializer);
+  }
+
+  @protected
+  void sse_encode_subscription_dto(
+    SubscriptionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.text, serializer);
+    sse_encode_opt_String(self.button, serializer);
+    sse_encode_opt_String(self.page, serializer);
+    sse_encode_opt_String(self.deleteWarning, serializer);
   }
 
   @protected

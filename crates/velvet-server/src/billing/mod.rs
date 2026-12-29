@@ -507,6 +507,7 @@ pub(crate) async fn shown(state: &AppState, account: &Account) -> Result<Option<
         "delete_on": delete,
         "delete_warning": warning,
         "refund_policy": cfg.refund_policy_url,
+        "page": format!("{}/#/billing", state.cfg.web_url),
     })))
 }
 

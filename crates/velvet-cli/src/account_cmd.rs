@@ -17,13 +17,14 @@ use velvet_core::VelvetError;
 use velvet_core::account::{
     AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SessionInfo, SignedIn, TokenExpiry,
 };
-use velvet_core::engine::{Engine, is_choose_join};
+use velvet_core::engine::{Engine, EngineConfig, is_choose_join};
 use velvet_core::join::JoinMode;
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key};
 use velvet_core::pairing::{PairCode, SCHEME};
 use velvet_core::problem::{SyncProblem, why_sync_failed};
 use velvet_core::repair::{Need, Repair};
 use velvet_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
+use velvet_core::subscription;
 use velvet_core::sync::{
     KeyCheck, ServerProbe, ServerUrl, Session, SyncConfig, SyncOutcome, check_key,
     check_moved_session, probe, redact, session_url,
@@ -942,7 +943,19 @@ async fn rejected_why(
     };
     let why = why_sync_failed(engine, &api, session, client_id, (&e).into()).await;
     if let Some(message) = why.message {
-        return anyhow!(message);
+        return match why.problem {
+            SyncProblem::SubscriptionRequired | SyncProblem::SubscriptionLapsed => {
+                // With the page: a refused sign-in leaves nothing to ask `velvet account`.
+                let billing = api.me(session).await.ok().and_then(|me| me.billing);
+                match billing.and_then(|b| {
+                    subscription::summary(&b, Utc::now(), EngineConfig::local().tz).open
+                }) {
+                    Some((_, page)) => anyhow!("{message} {page}"),
+                    None => anyhow!(message),
+                }
+            }
+            _ => anyhow!(message),
+        };
     }
     match why.problem {
         SyncProblem::SignedOut if why.restored => anyhow!(
@@ -1359,19 +1372,30 @@ pub async fn account(dir: &Path, json: bool) -> Result<()> {
     let s = signed(dir)?;
     let me = s.me(dir).await?;
     if json {
-        return print_json(&serde_json::json!({
+        let mut out = serde_json::json!({
             "server": s.server.as_str(),
             "email": me.email,
             "email_verified": me.email_verified,
             "client_id": me.client_id,
             "key_format": me.key_format,
-        }));
+        });
+        if let Some(billing) = &me.billing {
+            out["billing"] = serde_json::json!(billing);
+        }
+        return print_json(&out);
     }
     println!("server: {}", s.server);
     println!("email: {}", me.email);
     println!("verified: {}", yes_no(me.email_verified));
     println!("client id: {}", me.client_id);
     println!("key format: {}", me.key_format);
+    if let Some(billing) = &me.billing {
+        let s = subscription::summary(billing, Utc::now(), EngineConfig::local().tz);
+        println!("subscription: {}", s.text);
+        if let Some((button, page)) = s.open {
+            println!("{}: {page}", button.to_lowercase());
+        }
+    }
     Ok(())
 }
 
@@ -1381,6 +1405,16 @@ pub async fn account_delete(dir: &Path, json: bool, yes: bool) -> Result<()> {
     let s = signed(dir)?;
     s.device_only()?;
     eprintln!("{EXPORT_FIRST}");
+    // What it means for the subscription. (An unconfirmed address has none, and
+    // can't ask.)
+    let billing = match s.api.me(&s.session).await {
+        Ok(me) => me.billing,
+        Err(VelvetError::EmailUnconfirmed) => None,
+        Err(e) => return Err(s.err(dir, e)),
+    };
+    if let Some(warning) = billing.and_then(|b| b.delete_warning) {
+        eprintln!("{warning}");
+    }
     let question = format!(
         "Delete your account on {}? Its tasks are deleted from the server; this device keeps its copy.",
         host_of(&s.server)
@@ -2544,9 +2578,9 @@ mod tests {
     #[test]
     fn without_a_subscription_it_says_what_the_server_says() {
         let e = VelvetError::NotSubscribed;
-        let billing = r#"{"sync":"off","sync_message":"Sync is paused."}"#;
+        let billing = r#"{"sync":"off","sync_message":"Sync is paused.","page":"https://x.test/"}"#;
         let said = refused_with(e.clone(), billing, true, r#"["sync"]"#);
-        assert_eq!(said, "Sync is paused.");
+        assert_eq!(said, "Sync is paused. https://x.test/");
         for billing in ["null", r#"{"sync":"on"}"#] {
             let said = refused_with(e.clone(), billing, true, r#"["sync"]"#);
             assert_eq!(said, "The server refused this sync (HTTP 402). Try again.");

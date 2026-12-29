@@ -29,11 +29,23 @@ const _password = 'correct horse battery';
 /// 24 words, as the core gives them.
 final _words = List.generate(24, (i) => 'word${i + 1}').join(' ');
 
-MeDto _me({bool verified = true, String clientId = _clientId}) => MeDto(
+MeDto _me({
+  bool verified = true,
+  String clientId = _clientId,
+  SubscriptionDto? subscription,
+}) => MeDto(
   email: _email,
   emailVerified: verified,
   clientId: clientId,
   keyFormat: 2,
+  subscription: subscription,
+);
+
+const _subscription = SubscriptionDto(
+  text: 'Renews February 11.',
+  button: 'Manage subscription',
+  page: 'https://velvet.example/#/billing',
+  deleteWarning: 'This also cancels your subscription now.',
 );
 
 SessionInfoDto _session(
@@ -371,6 +383,96 @@ void main() {
     expect(app.settings.account, isNull);
     expect(engine.callsTo('clear'), isEmpty); // the tasks stay
     expect(find.text('Turn on sync'), findsOneWidget);
+  });
+
+  testWidgets('the subscription opens its web page, and is asked for again '
+      'on return', (tester) async {
+    final engine = _engine(me: _me(subscription: _subscription));
+    final io = FakeDeviceIo();
+    await _signedIn(tester, engine, io: io);
+    await _openAccount(tester);
+    expect(find.text('Subscription'), findsOneWidget);
+    expect(find.text('Renews February 11.'), findsOneWidget);
+    await _tapText(tester, 'Manage subscription');
+    expect(io.opened, [Uri.parse('https://velvet.example/#/billing')]);
+
+    engine.meResult = _me(
+      subscription: const SubscriptionDto(text: 'Free account.'),
+    );
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Free account.'), findsOneWidget);
+    expect(find.text('Manage subscription'), findsNothing);
+  });
+
+  testWidgets('deleting the account says what happens to the subscription', (
+    tester,
+  ) async {
+    final engine = _engine(me: _me(subscription: _subscription));
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    await _tapText(tester, 'Delete account');
+    expect(
+      find.textContaining('This also cancels your subscription now.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('delete asks for the subscription again, and stops without an '
+      'answer', (tester) async {
+    final engine = _engine();
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    engine.fail('me', const VelvetException('sync_unreachable', 'offline'));
+    await _tapText(tester, 'Delete account');
+    expect(find.text('Delete account?'), findsNothing);
+    // Subscribed since the screen opened.
+    engine.meResult = _me(subscription: _subscription);
+    await _tapText(tester, 'Delete account');
+    expect(
+      find.textContaining('This also cancels your subscription now.'),
+      findsOneWidget,
+    );
+    expect(engine.callsTo('deleteAccount'), isEmpty);
+  });
+
+  testWidgets('a server without subscriptions shows none', (tester) async {
+    await _signedIn(tester, _engine());
+    await _openAccount(tester);
+    expect(find.text('Subscription'), findsNothing);
+  });
+
+  testWidgets('a sync paused for the subscription offers its page', (
+    tester,
+  ) async {
+    final engine = _engine(
+      me: _me(
+        subscription: const SubscriptionDto(
+          text: 'Paused.',
+          button: 'Renew',
+          page: 'https://velvet.example/#/billing',
+        ),
+      ),
+    );
+    final io = FakeDeviceIo();
+    await _signedIn(
+      tester,
+      engine,
+      status: SyncStatus.subscriptionLapsed,
+      io: io,
+    );
+    await _openSettings(tester);
+    await _tapText(tester, 'Renew');
+    expect(io.opened, hasLength(1));
   });
 
   testWidgets('wrong password in the prompt says so', (tester) async {
