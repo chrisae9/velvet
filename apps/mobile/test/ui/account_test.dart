@@ -427,6 +427,24 @@ void main() {
     );
   });
 
+  testWidgets('delete asks for the subscription again, and stops without an '
+      'answer', (tester) async {
+    final engine = _engine();
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    engine.fail('me', const VelvetException('sync_unreachable', 'offline'));
+    await _tapText(tester, 'Delete account');
+    expect(find.text('Delete account?'), findsNothing);
+    // Subscribed since the screen opened.
+    engine.meResult = _me(subscription: _subscription);
+    await _tapText(tester, 'Delete account');
+    expect(
+      find.textContaining('This also cancels your subscription now.'),
+      findsOneWidget,
+    );
+    expect(engine.callsTo('deleteAccount'), isEmpty);
+  });
+
   testWidgets('a server without subscriptions shows none', (tester) async {
     await _signedIn(tester, _engine());
     await _openAccount(tester);

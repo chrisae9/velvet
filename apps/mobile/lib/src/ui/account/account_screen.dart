@@ -326,13 +326,20 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _delete() async {
     final accounts = VelvetScope.of(context).accounts;
-    // Never without the subscription's warning because `me` hadn't answered.
-    if (_me == null && !_meUnconfirmed) {
-      setState(() => _error = null);
-      await _load();
-      if (!mounted || (_me == null && !_meUnconfirmed)) return;
+    // Asked now: they may have subscribed since the screen opened. Without an
+    // answer nothing is deleted.
+    setState(() => _error = null);
+    String? warning;
+    try {
+      warning = (await accounts.me()).subscription?.deleteWarning;
+    } on Object catch (e) {
+      // An unconfirmed address has no subscription, and can't ask.
+      if (e is! VelvetException || e.kind != 'email_unconfirmed') {
+        if (mounted) setState(() => _error = passwordErrorText(e));
+        return;
+      }
     }
-    final warning = _me?.subscription?.deleteWarning;
+    if (!mounted) return;
     _leaving = true;
     final ok = await showPasswordPrompt(
       context,

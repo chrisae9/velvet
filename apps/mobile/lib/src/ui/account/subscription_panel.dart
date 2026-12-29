@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../rust/api/types.dart';
+import '../../state/sync_controller.dart';
 import '../common/inline_error.dart';
 import '../scope.dart';
 
@@ -96,11 +97,32 @@ class SubscriptionOffer extends StatefulWidget {
 
 class _SubscriptionOfferState extends State<SubscriptionOffer> {
   SubscriptionDto? _subscription;
+  SyncController? _sync;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final sync = VelvetScope.of(context).sync;
+    if (sync == _sync) return;
+    _sync?.removeListener(_synced);
+    _sync = sync..addListener(_synced);
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_load()));
+  }
+
+  @override
+  void dispose() {
+    _sync?.removeListener(_synced);
+    super.dispose();
+  }
+
+  /// Another sync was refused: ask again if the last time failed.
+  void _synced() {
+    final status = _sync!.status;
+    if (_subscription == null &&
+        (status == SyncStatus.subscriptionRequired ||
+            status == SyncStatus.subscriptionLapsed)) {
+      unawaited(_load());
+    }
   }
 
   Future<void> _load() async {
@@ -109,7 +131,7 @@ class _SubscriptionOfferState extends State<SubscriptionOffer> {
       final me = await VelvetScope.of(context).accounts.me();
       if (mounted) setState(() => _subscription = me.subscription);
     } on Object {
-      // The status above says that sync is paused; Sync now tries again.
+      // The status above says that sync is paused; the next sync asks again.
     }
   }
 

@@ -102,7 +102,8 @@ pub async fn logout(server: String, token: String) -> BridgeResult<()> {
 
 /// `tz`: the zone the subscription's dates are said in.
 pub async fn me(server: String, token: String, tz: String) -> BridgeResult<MeDto> {
-    let tz = parse_tz(&tz)?;
+    // Only for dates in a sentence: an unknown zone mustn't fail a sign-in.
+    let tz = parse_tz(&tz).unwrap_or(chrono_tz::UTC);
     let api = server_api(&server)?;
     let s = session(token)?;
     on_own_thread(move || async move { Ok(MeDto::new(api.me(&s).await?, tz)) }).await
