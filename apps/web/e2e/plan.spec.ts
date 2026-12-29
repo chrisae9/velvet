@@ -380,7 +380,7 @@ test("without signing in, an emailed link leads to Stripe's page to cancel", asy
     });
     await go(other, "#/billing");
     await other.getByRole("link", { name: "Cancel without signing in" }).click();
-    const said = other.getByText("If that address has a subscription, we sent it a link.");
+    const said = other.getByText("Check your email. If you have a subscription, the link is there.");
     // Someone without an account reads the same.
     for (const address of ["nobody@example.test", email]) {
       await other.getByRole("textbox", { name: "Email" }).fill(address);
@@ -407,30 +407,30 @@ test("without signing in, an emailed link leads to Stripe's page to cancel", asy
   }
 });
 
-test("withdrawing takes a name, an address and a second look, and sends a receipt", async ({ freshPage: page }) => {
+test("asking for a refund takes a name, an address and a second look, and sends a copy", async ({ freshPage: page }) => {
   await open(page);
   const email = await confirmedAccount(page);
   subscribe(email, "active", 20);
   const before = sink.messages.length;
   await openApp(page, { paired: false });
   await go(page, "#/withdraw");
-  await expect(page.getByText("Up to 14 days after your first payment, we cancel your subscription")).toBeVisible();
+  await expect(page.getByText("You can get a full refund within 14 days of your first payment.")).toBeVisible();
   // Signed in: the address is there.
   await expect(page.getByRole("textbox", { name: "Email of your account" })).toHaveValue(email);
   await page.getByRole("textbox", { name: "Name" }).fill("Ana Maria");
   await button(page, "Continue").click();
-  await expect(page.getByText("I withdraw from my contract for Velvet Tasks Sync.")).toBeVisible();
+  await expect(page.getByText("Cancel my subscription and refund my payment.")).toBeVisible();
   expect(sink.messages).toHaveLength(before);
   await button(page, "Back").click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Ana Maria");
   await button(page, "Continue").click();
   // It counts when it is sent, so when that fails there is another way.
   await page.route("**/account/api/billing/withdraw", (r) => r.fulfill({ status: 502, json: { error: "mail_failed", message: "x" } }));
-  await button(page, "Confirm withdrawal").click();
+  await button(page, "Request refund").click();
   await expect(page.getByRole("alert")).toHaveText("Couldn't send it. Try again in a moment. Or email it to help@example.test.");
   await page.unroute("**/account/api/billing/withdraw");
-  await button(page, "Confirm withdrawal").click();
-  await expect(page.getByText("We got your withdrawal and emailed you a receipt.")).toBeVisible();
+  await button(page, "Request refund").click();
+  await expect(page.getByText("Request sent. We've emailed you a copy.")).toBeVisible();
   await expect.poll(() => sink.messages.length, { timeout: 15_000 }).toBe(before + 2);
   const to = (address: string) => sink.messages.slice(before).filter((m) => new RegExp(`^To: .*${address}`, "im").test(m));
   expect(to("help@example.test")).toHaveLength(1);

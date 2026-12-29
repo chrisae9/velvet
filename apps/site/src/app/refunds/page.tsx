@@ -31,13 +31,13 @@ export default function Refunds() {
         </li>
       </ul>
       <p>
-        To ask, email <Email /> or contact Link. The money goes back to the card or account you paid with.
+        To ask, choose Get a refund next to your subscription in Settings, email <Email /> or contact Link. The money goes back to the card or account you paid with.
       </p>
 
       <h2>If you live in the EU or UK</h2>
       <p>
         You may have a legal right to change your mind within 14 days of buying, and again after some renewals. Our policy adds to that right and never replaces it. To use it,
-        choose Withdraw from contract next to your subscription in Settings, or on the app&apos;s sign-in page for subscriptions, or email us. You don&apos;t have to give a reason.
+        choose Get a refund next to your subscription in Settings, or on the app&apos;s sign-in page for subscriptions, or email us. You don&apos;t have to give a reason.
       </p>
       <p>Wherever you live, you keep any refund right that your local law gives you.</p>
       <Contact />

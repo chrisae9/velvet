@@ -100,7 +100,7 @@ fn policy_line(cfg: &StripeConfig) -> String {
     }
 }
 
-/// What someone sent with the withdraw page.
+/// What someone sent with the refund page. In law it withdraws from the contract.
 pub(crate) struct Withdrawal<'a> {
     /// From [`plain_name`].
     pub(crate) name: &'a str,
@@ -111,7 +111,7 @@ pub(crate) struct Withdrawal<'a> {
 impl Withdrawal<'_> {
     fn statement(&self) -> String {
         format!(
-            "I withdraw from my contract for Velvet Tasks Sync.\n\nName: {}\nSent: {}\n",
+            "Cancel my Velvet Tasks Sync subscription and refund my payment.\n\nName: {}\nSent: {}\n",
             self.name,
             date_time(self.at_ms)
         )
@@ -122,13 +122,11 @@ impl Withdrawal<'_> {
 /// it goes to: that was typed in too, and can look like a link.
 pub(crate) fn withdrawal_receipt(cfg: &StripeConfig, w: &Withdrawal<'_>) -> (&'static str, String) {
     (
-        "We got your withdrawal",
+        "Your Velvet refund request",
         format!(
-            "We got this from you:\n\n{}\nWe'll look at your subscription and email you. Up to \
-             {} days after your first payment, we cancel it and refund you in full.\n\n{}If this \
+            "We got your refund request. We'll reply to this address soon.\n\n{}\n{}If this \
              wasn't you, or you have a question, email {}.\n",
             w.statement(),
-            cfg.refund_days,
             policy_line(cfg),
             cfg.support_email
         ),
@@ -139,10 +137,10 @@ pub(crate) fn withdrawal_receipt(cfg: &StripeConfig, w: &Withdrawal<'_>) -> (&'s
 /// proven to be the sender's.
 pub(crate) fn withdrawal_notice(w: &Withdrawal<'_>) -> (&'static str, String) {
     (
-        "Withdrawal from a Velvet subscription",
+        "Refund request for a Velvet subscription",
         format!(
             "{}Account: {}\n\nThe address was typed in and isn't confirmed. Reply to it and wait \
-             for an answer, then cancel and refund the subscription in Stripe. The withdrawal \
+             for an answer, then cancel and refund the subscription in Stripe. The request \
              counts from the time above.\n",
             w.statement(),
             w.email
