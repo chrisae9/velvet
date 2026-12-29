@@ -140,8 +140,9 @@ pub(crate) fn withdrawal_notice(w: &Withdrawal<'_>) -> (&'static str, String) {
         "Refund request for a Velvet subscription",
         format!(
             "{}Account: {}\n\nThe address was typed in and isn't confirmed. Reply to it and wait \
-             for an answer, then cancel and refund the subscription in Stripe. The request \
-             counts from the time above.\n",
+             for an answer, then refund the last payment in full in Stripe, which also cancels \
+             the subscription. In a free trial there is nothing to refund: cancel it. The \
+             request counts from the time above.\n",
             w.statement(),
             w.email
         ),

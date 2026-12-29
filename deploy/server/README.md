@@ -187,7 +187,7 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST billing/portal`  | device            | `{open?}` → `{url}`: Stripe's page to manage the subscription, or straight to its `cancel` or `card` step. `409 no_subscription` for an account that never had one. |
 | `POST billing/cancel/request` | none        | `{email}` → `202`, whether or not the address has an account. If the account ever went to checkout, it gets an email with a link to cancel, which works as long as a reset link. |
 | `POST billing/cancel`  | the emailed link | `{token}` → `{url}`: Stripe's page to cancel. `400 token_invalid` once the link has expired. |
-| `POST billing/withdraw` | none             | `{name, email}` → `202`, whether or not the address has an account: a withdrawal from the contract. `SUPPORT_EMAIL` gets it by email and `email` gets a receipt with the time; the server keeps nothing, and cancels and refunds nothing. That is for you to do in Stripe, once a reply confirms who sent it. `502 mail_failed` if it couldn't be sent to `SUPPORT_EMAIL`. |
+| `POST billing/withdraw` | none             | `{name, email}` → `202`, whether or not the address has an account: a withdrawal from the contract. `SUPPORT_EMAIL` gets it by email and `email` gets a receipt with the time; the server keeps nothing, and cancels and refunds nothing. That is for you to do in Stripe, once a reply confirms who sent it: refund the last payment in full, which also cancels, or cancel a free trial. `502 mail_failed` if it couldn't be sent to `SUPPORT_EMAIL`. |
 
 The `billing` routes are there only with billing on. Then `info` has `"billing": true`, and `me` has
 `"billing": {status, interval, free, ends, paid_until, trial_used, sync, sync_message, sync_off_on, delete_on,
@@ -199,6 +199,12 @@ sentence to show before the account is deleted (`null` for none), and `page` the
 and to manage the subscription. The server asks Stripe
 again when a webhook comes, once a day, and on `admin billing-refresh`; a webhook's own content is
 never used. `502 billing_unavailable` when Stripe can't be reached.
+
+**Refunds:** when a subscription's last payment has been refunded in full, by you or by Stripe, the
+server cancels that subscription, at once with the webhook and else within a day. It stays cancelled
+if you cancel the refund or the refund fails later. A partial refund, one of an earlier payment, and a
+dispute cancel nothing. To give someone their money back and let them keep syncing, use `comp`
+afterwards.
 
 "device + password": a device session (an agent token gets `403 device_required`) and the
 account's password (`401 wrong_password`). Names (`device_name`, token `name`) are trimmed and
@@ -299,7 +305,11 @@ lost, send it again from Stripe. An account that already has a customer ignores 
 
 The webhook's address is `<server>/billing/webhook`. It needs these events: `checkout.session.completed`,
 `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,
-`invoice.paid`.
+`invoice.paid`, `charge.refunded`.
+
+**The key:** use a restricted key for `STRIPE_KEY`. It needs Write for Customers, Subscriptions, Checkout
+Sessions and Customer Portal, and Read for Invoices, Prices, Coupons, Promotion Codes, and Charges and
+Refunds. It can't refund or pay out anything.
 
 ### Upgrading the account database
 
