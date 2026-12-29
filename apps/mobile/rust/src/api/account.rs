@@ -81,7 +81,11 @@ pub async fn login(
     let api = server_api(&server)?;
     on_own_thread(move || async move {
         Ok(api
+<<<<<<< HEAD
             .login(&email, &password, &device_name, code.as_deref())
+=======
+            .login(&email, &password, &device_name, None)
+>>>>>>> origin/main
             .await?
             .into())
     })
