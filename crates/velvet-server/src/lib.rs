@@ -277,9 +277,10 @@ impl VelvetServer {
         VelvetServer::build(cfg, mailer, Arc::new(SystemClock))
     }
 
-    /// To call before serving: an error if billing is being switched on while
+    /// To call before serving: says why if billing is being switched on while
     /// accounts have no running subscription, since those would stop syncing.
-    pub fn check_billing_start(&self) -> Result<(), String> {
+    /// The server must then run without billing.
+    pub fn check_billing_start(&self) -> Result<Option<String>, String> {
         let stripe = self.state.cfg.stripe.as_ref();
         let anyway = stripe.is_some_and(|s| s.start_anyway);
         let now = self.state.now_ms();
@@ -290,14 +291,14 @@ impl VelvetServer {
             .note_billing(stripe.is_some(), anyway, now - grace, now)
             .map_err(|e| format!("reading the database failed: {e}"))?;
         if without == 0 || anyway {
-            return Ok(());
+            return Ok(None);
         }
-        Err(format!(
-            "billing is on, and accounts without a running subscription would stop syncing: \
+        Ok(Some(format!(
+            "billing stays off: accounts without a running subscription would stop syncing: \
              {without}. Run `velvet-server admin billing-refresh` in case they renewed, give them \
              free ones with `velvet-server admin comp <email>`, or set BILLING_START_ANYWAY=true. \
-             Until then, unset the STRIPE_ settings to serve without billing"
-        ))
+             Then restart the server"
+        )))
     }
 
     /// Like [`VelvetServer::new`], with `mailer` sending the mail in place of
