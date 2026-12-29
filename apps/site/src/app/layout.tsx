@@ -14,9 +14,9 @@ const description =
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://get.velvettasks.app"),
-  title: "Velvet: your tasks, your server",
+  title: "Velvet: the last to-do app you'll ever need",
   description,
-  openGraph: { title: "Velvet: your tasks, your server", description, type: "website" },
+  openGraph: { title: "Velvet: the last to-do app you'll ever need", description, type: "website" },
 };
 
 export const viewport: Viewport = {
