@@ -74,7 +74,8 @@ pub struct StripeConfig {
     /// `REFUND_DAYS` [14]: how long after their first payment people can ask
     /// for it back.
     pub refund_days: u32,
-    /// `SUPPORT_EMAIL`: where people write to, in the texts about billing.
+    /// `SUPPORT_EMAIL`: where people write to, in the texts about billing, and
+    /// where replies to any mail go.
     pub support_email: String,
     /// `REFUND_POLICY_URL`: linked from those texts.
     pub refund_policy_url: Option<String>,

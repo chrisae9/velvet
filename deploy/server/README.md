@@ -46,7 +46,7 @@ turn it on together (some of them is a start-up error), and it needs `SMTP_URL` 
 | `STRIPE_WEBHOOK_SECRET` | unset   | The signing secret of the webhook that calls `<PREFIX>/billing/webhook`. |
 | `STRIPE_PRICE_MONTH`    | unset   | The monthly price's id. |
 | `STRIPE_PRICE_YEAR`     | unset   | The yearly price's id. |
-| `SUPPORT_EMAIL`         | unset   | Where people write to about billing. |
+| `SUPPORT_EMAIL`         | unset   | Where people write to about billing. Replies to the server's emails go there too. |
 | `STRIPE_TRIAL_DAYS`     | `14`    | Length of the free trial, once per account, with a card; `0` for none. |
 | `REFUND_DAYS`           | `14`    | Days after their first payment in which people can ask for it back. Refunds are made by hand; this is what the texts say. |
 | `REFUND_POLICY_URL`     | unset   | Linked from the texts about refunds. |

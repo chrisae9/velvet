@@ -268,7 +268,10 @@ impl VelvetServer {
     /// through `SMTP_URL` when it is set.
     pub fn new(cfg: Config) -> Result<VelvetServer, String> {
         let mailer: Option<Arc<dyn mail::Mailer>> = match (&cfg.smtp_url, &cfg.smtp_from) {
-            (Some(url), Some(from)) => Some(Arc::new(mail::SmtpMailer::new(url, from)?)),
+            (Some(url), Some(from)) => {
+                let reply_to = cfg.stripe.as_ref().map(|s| s.support_email.as_str());
+                Some(Arc::new(mail::SmtpMailer::new(url, from, reply_to)?))
+            }
             _ => None,
         };
         VelvetServer::build(cfg, mailer, Arc::new(SystemClock))
