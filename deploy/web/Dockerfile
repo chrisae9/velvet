@@ -3,7 +3,8 @@
 # Add `--build-arg VELVET_COMMIT=$(git rev-parse --short=7 HEAD)` to show the commit in Settings > About.
 
 # ---- Stage 1: build the wasm package and the Vite app ----
-FROM rust:1-bookworm AS build
+# The files are the same for every processor, so they are built once.
+FROM --platform=$BUILDPLATFORM rust:1-bookworm AS build
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends clang llvm ca-certificates curl \
