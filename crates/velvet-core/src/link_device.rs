@@ -85,6 +85,16 @@ pub struct Linker<H: Http> {
     /// Kept, to send it again if its answer got lost.
     approval: Option<Approval>,
     last: LinkState,
+    /// The wrong number was chosen: nothing but its end is left.
+    wrong: bool,
+}
+
+fn wrong_number() -> VelvetError {
+    ended(
+        403,
+        "wrong_number",
+        "That's not the number on the new device, so it wasn't linked. Make a new code to try again.",
+    )
 }
 
 impl<H: Http> Linker<H> {
@@ -98,6 +108,7 @@ impl<H: Http> Linker<H> {
             offer: None,
             approval: None,
             last: LinkState::Open,
+            wrong: false,
         })
     }
 
@@ -107,6 +118,10 @@ impl<H: Http> Linker<H> {
     }
 
     pub async fn poll(&mut self) -> Result<LinkState> {
+        if self.wrong {
+            let _ = self.deny().await;
+            return Err(wrong_number());
+        }
         match self.ask().await {
             Ok(state) => self.last = state,
             Err(e) if goes_on(&e) => {}
@@ -152,18 +167,19 @@ impl<H: Http> Linker<H> {
 
     /// The person chose `number`; the wrong one ends the pairing.
     pub async fn choose(&mut self, number: u8, linked: &Linked) -> Result<()> {
+        if self.wrong {
+            return Err(wrong_number());
+        }
         if self.approval.is_none() {
             let Some(offer) = self.offer.take() else {
                 return Err(VelvetError::InvalidInput("no device is asking".into()));
             };
             let device_name = offer.device_name().to_string();
             let Some(message) = offer.accept(number, linked) else {
-                self.deny().await?;
-                return Err(ended(
-                    403,
-                    "wrong_number",
-                    "That's not the number on the new device, so it wasn't linked. Make a new code to try again.",
-                ));
+                // Final, even if the server doesn't hear it.
+                self.wrong = true;
+                let _ = self.deny().await;
+                return Err(wrong_number());
             };
             self.approval = Some(Approval {
                 message,

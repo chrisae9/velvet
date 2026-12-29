@@ -95,6 +95,9 @@ const NOT_VELVET = "That address isn't a Velvet server.";
 const HAS_TASKS = "This account already has tasks: enter its 24 words or its key.";
 const DISABLED = "This account is disabled. Ask the server's operator.";
 
+/** How long a session that came over waits for its tab to go on with it. */
+const UNCLAIMED_MS = 30_000;
+
 const CANCELLED = "the sign-in was cancelled";
 
 /** An error carrying a core error body as its message, so `toErrorBody` reads the kind (and code) back. */
@@ -500,6 +503,10 @@ export function createSignIn(deps: SignInDeps) {
           throw coreError("invalid_input", CANCELLED);
         }
         j.linked = linked;
+        // Its tab may have gone meanwhile: nobody goes on with it.
+        setTimeout(() => {
+          if (joining === j) void drop();
+        }, UNCLAIMED_MS);
       }
       return { step: "linked" };
     },

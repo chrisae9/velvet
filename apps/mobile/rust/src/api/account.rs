@@ -231,6 +231,14 @@ fn held<T>(held: &Held<T>, code: &str) -> BridgeResult<std::sync::Arc<Mutex<T>>>
     }
 }
 
+/// Its secrets go once it is over.
+fn forget<T>(held: &Held<T>, code: &str) {
+    let mut now = held.lock().unwrap_or_else(|e| e.into_inner());
+    if now.as_ref().is_some_and(|(c, _)| c == code) {
+        *now = None;
+    }
+}
+
 /// A client for each request: each bridge call runs on a runtime of its own,
 /// which a client that lives longer would outlast.
 #[derive(Clone)]
@@ -270,7 +278,14 @@ pub async fn link_start(server: String, token: String) -> BridgeResult<String> {
 /// How far the setup code `code` got; an error ends it.
 pub async fn link_poll(code: String) -> BridgeResult<LinkStateDto> {
     let l = held(&LINKER, &code)?;
-    on_own_thread(move || async move { Ok(l.lock().await.poll().await?.into()) }).await
+    on_own_thread(move || async move {
+        let state = l.lock().await.poll().await?.into();
+        if state == LinkStateDto::Linked {
+            forget(&LINKER, &code);
+        }
+        Ok(state)
+    })
+    .await
 }
 
 /// The number the person chose; the wrong one ends the pairing. The new
@@ -293,6 +308,7 @@ pub async fn link_choose(
 
 pub async fn link_deny(code: String) -> BridgeResult<()> {
     let l = held(&LINKER, &code)?;
+    forget(&LINKER, &code);
     on_own_thread(move || async move { Ok(l.lock().await.deny().await?) }).await
 }
 
@@ -317,6 +333,9 @@ pub async fn join_poll(code: String) -> BridgeResult<Option<LinkedDto>> {
     let j = held(&JOINER, &code)?;
     on_own_thread(move || async move {
         let got = j.lock().await.poll().await?;
+        if got.is_some() {
+            forget(&JOINER, &code);
+        }
         Ok(got.map(|(signed, linked)| LinkedDto {
             signed: signed.into(),
             key: linked.key.to_raw(),

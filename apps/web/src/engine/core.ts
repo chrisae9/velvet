@@ -798,7 +798,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           return { code: linker.code };
         });
       case "pairPoll":
-        return withSession(async () => JSON.parse(await linkerOf(req.code).poll()) as LinkState);
+        return withSession(async () => {
+          const l = linkerOf(req.code);
+          const state = JSON.parse(await l.poll()) as LinkState;
+          if (state.state === "linked" && linker === l) linker = null;
+          return state;
+        });
       case "pairChoose":
         // Exclusive: a key replacement (in any tab) can't hand out the key it is replacing.
         return exclusive(
@@ -810,7 +815,11 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           false,
         );
       case "pairDeny":
-        await withSession(() => linkerOf(req.code).deny());
+        await withSession(() => {
+          const l = linkerOf(req.code);
+          linker = null;
+          return l.deny();
+        });
         return null;
       case "rotateKey":
         return rotateKey(req.password);

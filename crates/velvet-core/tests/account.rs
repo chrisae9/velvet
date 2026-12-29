@@ -211,8 +211,11 @@ async fn a_wrong_number_or_a_no_links_nothing() {
     let wrong = numbers.into_iter().find(|n| *n != new.number()).unwrap();
     let (_, c, _) = code(old.choose(wrong, &linked(&account)).await);
     assert_eq!(c, "wrong_number");
+    // No second try, whatever the server heard.
+    let right = old.choose(new.number(), &linked(&account)).await;
+    assert_eq!(code(right).1, "wrong_number");
     assert_eq!(code(new.poll().await).1, "pairing_denied");
-    assert_eq!(code(old.poll().await).1, "pairing_denied");
+    assert_eq!(code(old.poll().await).1, "wrong_number");
 
     let (old, mut new) = linking(&server, &account).await;
     old.deny().await.unwrap();
