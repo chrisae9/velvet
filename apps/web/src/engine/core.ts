@@ -173,7 +173,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     normalizeServer: (s) => VelvetWasm.normalizeServer(s),
     info: async (server) => JSON.parse(await VelvetWasm.accountInfo(server)) as ServerInfo,
     signup: (server, email, password, name, invite) => newSession(VelvetWasm.signup(server, email, password, name, invite)),
-    login: (server, email, password, name, code) => newSession(VelvetWasm.login(server, email, password, name, code)),
+    login: (server, email, password, name, second) => newSession(VelvetWasm.login(server, email, password, name, second.code, second.passkey && J(second.passkey))),
     redeem: (server, grant, name) => newSession(VelvetWasm.redeem(server, grant, name)),
     logout: (server, token) => VelvetWasm.logout(server, token),
     me,
@@ -644,7 +644,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "signup":
         return signInOp(() => signIn.signup(req.server, req.email, req.password, req.invite));
       case "login":
-        return signInOp(() => signIn.login(req.server, req.email, req.password, req.code));
+        return signInOp(() => signIn.login(req.server, req.email, req.password, req));
+      case "secondStepOptions":
+        return JSON.parse(await VelvetWasm.secondStepOptions(req.server === null ? ownSyncUrl(self.location.origin) : VelvetWasm.normalizeServer(req.server), req.email.trim(), req.password)) as unknown;
       case "redeemCode":
         return signInOp(() => signIn.redeemCode(req.code));
       case "signInKey":
@@ -684,7 +686,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return billingPlan(req.session);
       case "billingLogin": {
         const server = ownSyncUrl(self.location.origin);
-        const { token } = JSON.parse(await VelvetWasm.login(server, req.email.trim(), req.password, "Billing page", req.code)) as { token: string };
+        const { token } = JSON.parse(await VelvetWasm.login(server, req.email.trim(), req.password, "Billing page", req.code, req.passkey && J(req.passkey))) as { token: string };
         const own: BillingSession = { server, token };
         return own;
       }
@@ -743,6 +745,19 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "secondStepConfirm": {
         const code = req.code;
         return withSession(async (x) => JSON.parse(await VelvetWasm.secondStepConfirm(x.server, x.token, code)) as unknown);
+      }
+      case "secondStepPasskey": {
+        const password = req.password;
+        return withSession(async (x) => JSON.parse(await VelvetWasm.secondStepPasskey(x.server, x.token, password)) as unknown);
+      }
+      case "secondStepPasskeyConfirm": {
+        const made = J(req.made);
+        return withSession(async (x) => JSON.parse(await VelvetWasm.secondStepPasskeyConfirm(x.server, x.token, made)) as unknown);
+      }
+      case "secondStepPasskeyRemove": {
+        const { password, passkey } = req;
+        await withSession((x) => VelvetWasm.secondStepPasskeyRemove(x.server, x.token, password, passkey));
+        return null;
       }
       case "secondStepRecoveryCodes": {
         const password = req.password;

@@ -159,10 +159,77 @@ pub struct Me {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SecondStep {
-    /// On: signing in takes a code from an authenticator app.
+    /// There is an authenticator app. With one or a passkey, it is on.
     pub app: bool,
+    #[serde(default)]
+    pub passkeys: Vec<Passkey>,
     /// How many recovery codes are left.
     pub recovery_codes: u32,
+    /// The host passkeys can be made for, if the server's address allows any.
+    #[serde(default)]
+    pub rp_id: Option<String>,
+}
+
+/// One of the account's passkeys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Passkey {
+    pub id: String,
+    pub name: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_ms: i64,
+}
+
+/// What a browser needs to make a passkey. Bytes are base64url, here and in
+/// the other passkey types.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PasskeySetup {
+    pub challenge: String,
+    pub rp_id: String,
+    pub algorithms: Vec<i32>,
+    pub user_id: String,
+    pub user_name: String,
+    /// The ids of those the account has.
+    pub exclude: Vec<String>,
+}
+
+/// A passkey a browser made.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct NewPasskey {
+    pub name: String,
+    pub id: String,
+    pub client_data: String,
+    pub authenticator_data: String,
+    pub public_key: String,
+}
+
+/// What an account can sign in with after its password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SecondStepOptions {
+    pub app: bool,
+    pub passkey: Option<PasskeyRequest>,
+}
+
+/// For a browser to ask for one of the account's passkeys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PasskeyRequest {
+    pub challenge: String,
+    pub rp_id: String,
+    pub credentials: Vec<String>,
+}
+
+/// A passkey's answer to a [`PasskeyRequest`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PasskeyAnswer {
+    pub id: String,
+    pub client_data: String,
+    pub authenticator_data: String,
+    pub signature: String,
 }
 
 /// A new secret for an authenticator app, not in use until confirmed. No
@@ -527,6 +594,33 @@ impl<H: Http> AccountApi<H> {
         signed_in(&self.send("POST", "login", None, Some(body)).await?)
     }
 
+    /// What the account can use once `login` failed with
+    /// `second_step_required`.
+    pub async fn second_step_options(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> Result<SecondStepOptions> {
+        let body = json!({ "email": email, "password": password });
+        parse(
+            &self
+                .send("POST", "login/second-step", None, Some(body))
+                .await?,
+        )
+    }
+
+    /// `login` with a passkey as the second step.
+    pub async fn login_with_passkey(
+        &self,
+        email: &str,
+        password: &str,
+        device_name: &str,
+        passkey: &PasskeyAnswer,
+    ) -> Result<SignedIn> {
+        let body = json!({ "email": email, "password": password, "device_name": device_name, "passkey": passkey });
+        signed_in(&self.send("POST", "login", None, Some(body)).await?)
+    }
+
     /// Revokes the calling session.
     pub async fn logout(&self, session: &Session) -> Result<()> {
         self.send("POST", "logout", Some(session), None).await?;
@@ -674,6 +768,45 @@ impl<H: Http> AccountApi<H> {
             .second_step_post(session, "/app/confirm", json!({ "code": code }))
             .await?;
         Ok(made.recovery_codes)
+    }
+
+    pub async fn second_step_passkey(
+        &self,
+        session: &Session,
+        password: &str,
+    ) -> Result<PasskeySetup> {
+        self.second_step_post(session, "/passkeys", json!({ "password": password }))
+            .await
+    }
+
+    /// Keeps a passkey made for [`second_step_passkey`](Self::second_step_passkey).
+    /// The recovery codes, if that turned two-step sign-in on.
+    pub async fn second_step_passkey_confirm(
+        &self,
+        session: &Session,
+        made: &NewPasskey,
+    ) -> Result<Option<Vec<String>>> {
+        let made: RecoveryCodes = self
+            .second_step_post(session, "/passkeys/confirm", json!(made))
+            .await?;
+        Ok(made.recovery_codes)
+    }
+
+    pub async fn second_step_passkey_remove(
+        &self,
+        session: &Session,
+        password: &str,
+        id: &str,
+    ) -> Result<()> {
+        let body = json!({ "password": password, "id": id });
+        self.send(
+            "POST",
+            "second-step/passkeys/remove",
+            Some(session),
+            Some(body),
+        )
+        .await?;
+        Ok(())
     }
 
     /// New recovery codes; the old ones stop working.

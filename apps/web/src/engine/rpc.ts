@@ -9,13 +9,18 @@ import type { JoinCheck } from "../core/generated/JoinCheck";
 import type { JoinMode } from "../core/generated/JoinMode";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import type { Me } from "../core/generated/Me";
+import type { NewPasskey } from "../core/generated/NewPasskey";
 import type { Order } from "../core/generated/Order";
+import type { PasskeyAnswer } from "../core/generated/PasskeyAnswer";
 import type { Plan } from "../core/generated/Plan";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { SessionInfo } from "../core/generated/SessionInfo";
 import type { Strength } from "../core/generated/Strength";
 import type { SearchQuery } from "../core/generated/SearchQuery";
 import type { SyncProblem } from "../core/generated/SyncProblem";
+
+/** The second step of a sign-in: a code (an app's or a recovery code) or a passkey. */
+export type Second = { code?: string; passkey?: PasskeyAnswer };
 
 /** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has an account. */
 export type DeviceMode = "welcome" | "local" | "synced";
@@ -129,7 +134,9 @@ export type Request = { id: number } & (
   | { op: "account" }
   | { op: "signup"; server: string; email: string; password: string; invite: string | null }
   /** `code`: once this failed with `second_step_required`, the authenticator app's or a recovery code. */
-  | { op: "login"; server: string; email: string; password: string; code?: string }
+  | ({ op: "login"; server: string; email: string; password: string } & Second)
+  /** What the account can sign in with after its password (resolves to a `SecondStepOptions`). `server`: null for this site's. */
+  | { op: "secondStepOptions"; server: string | null; email: string; password: string }
   /** A pairing code. */
   | { op: "redeemCode"; code: string }
   /** At the `key` step: 24 words or the raw key. */
@@ -144,7 +151,7 @@ export type Request = { id: number } & (
   /** What the server sells (resolves to a `Plan`). In these, `session` is the billing page's own; null: this device's. */
   | { op: "billingPlan"; session: BillingSession | null }
   /** Signs in for one billing page alone (resolves to its `BillingSession`). Nothing is stored; the page ends it. */
-  | { op: "billingLogin"; email: string; password: string; code?: string }
+  | ({ op: "billingLogin"; email: string; password: string } & Second)
   | { op: "billingLogout"; session: BillingSession }
   /** The account the billing page is for (resolves to a `Me`, or null when nobody is signed in). */
   | { op: "billingMe"; session: BillingSession | null }
@@ -173,6 +180,11 @@ export type Request = { id: number } & (
   | { op: "secondStepApp"; password: string }
   /** Resolves to the recovery codes, or null when the ones there are stay. */
   | { op: "secondStepConfirm"; code: string }
+  /** For the browser to make a passkey (resolves to a `PasskeySetup`); `secondStepPasskeyConfirm` adds it. */
+  | { op: "secondStepPasskey"; password: string }
+  /** Resolves as `secondStepConfirm`. */
+  | { op: "secondStepPasskeyConfirm"; made: NewPasskey }
+  | { op: "secondStepPasskeyRemove"; password: string; passkey: string }
   | { op: "secondStepRecoveryCodes"; password: string }
   | { op: "secondStepOff"; password: string }
   | { op: "verifyEmail"; token: string }

@@ -123,12 +123,26 @@ pub fn verify_mail(web_url: &str, token: &str) -> (&'static str, String) {
 
 const NOT_YOU: &str = "If this wasn't you, change your password.";
 
-/// Two-step sign-in was turned on or, with `replaced`, moved to another app.
-pub fn second_step_on(replaced: bool) -> (&'static str, String) {
-    let done = if replaced {
-        "Two-step sign-in for Velvet now uses another authenticator app."
-    } else {
-        "Two-step sign-in is on for your Velvet account. Keep your recovery codes somewhere safe. Devices that are already signed in stay signed in: if you don't know one, sign it out in Settings."
+/// What changed about two-step sign-in.
+pub enum SecondStep {
+    On,
+    AppAdded,
+    AppReplaced,
+    PasskeyAdded,
+    PasskeyRemoved,
+}
+
+pub fn second_step_changed(change: SecondStep) -> (&'static str, String) {
+    let done = match change {
+        SecondStep::AppAdded => "You can now sign in to Velvet with an authenticator app too.",
+        SecondStep::AppReplaced => {
+            "Two-step sign-in for Velvet now uses another authenticator app."
+        }
+        SecondStep::PasskeyAdded => "A passkey was added to your Velvet account.",
+        SecondStep::PasskeyRemoved => "A passkey was removed from your Velvet account.",
+        SecondStep::On => {
+            "Two-step sign-in is on for your Velvet account. Keep your recovery codes somewhere safe. Devices that are already signed in stay signed in: if you don't know one, sign it out in Settings."
+        }
     };
     (
         "Two-step sign-in changed for Velvet",

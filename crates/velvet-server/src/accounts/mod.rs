@@ -5,6 +5,7 @@
 pub(crate) mod api;
 pub mod db;
 pub(crate) mod pairing;
+pub(crate) mod passkeys;
 pub(crate) mod rotation;
 pub mod scopes;
 pub(crate) mod second_step;
