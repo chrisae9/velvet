@@ -460,6 +460,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       subtitle: sourceUrl.toString(),
       onTap: () => _open(scope, sourceUrl),
     ),
+    // Apple wants it in the app too (App Review guideline 5.1.1(i)).
+    SettingsTile(
+      icon: Icons.privacy_tip_outlined,
+      title: 'Privacy policy',
+      onTap: () =>
+          _open(scope, Uri.parse('https://get.velvettasks.app/privacy')),
+    ),
     SettingsTile(
       icon: Icons.description_outlined,
       title: 'Open-source licenses',
