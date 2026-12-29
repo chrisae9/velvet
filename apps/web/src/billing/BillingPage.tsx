@@ -239,8 +239,10 @@ function SignIn({
   onLeave(): void;
 }) {
   const engine = useEngine();
-  // A free link is mostly for new people.
-  const [creating, setCreating] = useState(code !== null && canCreate);
+  // Null until chosen. A free link is mostly for new people; `canCreate` can come late, and goes once there is an account.
+  const [chosen, setCreating] = useState<boolean | null>(null);
+  const creating = chosen ?? (code !== null && canCreate);
+  if (chosen === null && creating) setCreating(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
