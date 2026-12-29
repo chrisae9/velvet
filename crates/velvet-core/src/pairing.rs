@@ -19,12 +19,12 @@ pub const SCHEME: &str = "velvettasks://";
 /// The refusal of a code made by Prio, before the rename.
 const OLD_CODE: &str = "This setup code is from Prio. Make a new one in Velvet.";
 
-fn bad(msg: &str) -> VelvetError {
+pub(crate) fn bad(msg: &str) -> VelvetError {
     VelvetError::InvalidInput(format!("invalid pairing code: {msg}"))
 }
 
 /// JS `encodeURIComponent`: everything but `A-Z a-z 0-9 - _ . ! ~ * ' ( )`.
-fn encode_component(s: &str) -> String {
+pub(crate) fn encode_component(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
@@ -56,6 +56,48 @@ fn decode_component(s: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
+}
+
+/// A `velvettasks://` link taken apart; its parameters are decoded, and empty
+/// ones left out.
+pub(crate) struct Link {
+    pub kind: String,
+    params: Vec<(String, String)>,
+}
+
+impl Link {
+    pub fn get(&self, name: &str) -> Option<&str> {
+        let found = self.params.iter().rev().find(|(k, _)| k == name)?;
+        Some(&found.1)
+    }
+}
+
+pub(crate) fn parse_link(input: &str) -> Result<Link> {
+    let t: String = input.split_whitespace().collect();
+    let has = |scheme: &str| {
+        t.get(..scheme.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+    };
+    if has("prio://") {
+        return Err(VelvetError::InvalidInput(OLD_CODE.into()));
+    }
+    if !has(SCHEME) {
+        return Err(bad("expected a velvettasks:// link"));
+    }
+    let rest = &t[SCHEME.len()..];
+    let (head, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let mut params = Vec::new();
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let v = decode_component(v).ok_or_else(|| bad(&format!("bad escape in {k}")))?;
+        if !v.is_empty() {
+            params.push((k.to_string(), v));
+        }
+    }
+    Ok(Link {
+        kind: head.trim_end_matches('/').to_ascii_lowercase(),
+        params,
+    })
 }
 
 impl PairCode {

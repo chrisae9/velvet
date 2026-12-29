@@ -39,6 +39,8 @@ icu_casemap = "2.4.0"
 # Without the default UTF-8/UTF-16 slice APIs (utf8_iter, utf16_iter): only `char` iterators are used.
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 getrandom = "0.4"
+# The channel a new device gets the key over (`linking`): Noise.
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 iana-time-zone = "0.1"
 # Implements taskchampion's `Server` trait (`sync::GuardedServer`).
