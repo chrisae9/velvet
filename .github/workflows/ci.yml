@@ -920,7 +920,7 @@ jobs:
             ${{ runner.temp }}/velvet-server.log
           if-no-files-found: ignore
 
-  # The website: lint, types and the static build, which site-publish puts online.
+  # The website: lint, types and the static build. Cloudflare publishes it (apps/site/wrangler.jsonc).
   site:
     needs: changes
     if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.site == 'true' }}
@@ -939,25 +939,6 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
-      - uses: actions/upload-pages-artifact@v5
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: apps/site/out
-
-  # https://get.velvettasks.app
-  site-publish:
-    needs: site
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@v5
 
   # The one check that the ruleset on main requires. Add every new test job to
   # `needs`, and to tool/ci_ok.sh when the rules may skip it.
