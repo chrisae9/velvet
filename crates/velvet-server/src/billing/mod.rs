@@ -172,7 +172,7 @@ fn has_ended(list: &Value, billing: &Billing) -> bool {
 
 /// What `billing` becomes with Stripe's list of the customer's subscriptions.
 /// An empty list leaves it as it is.
-fn read(list: &Value, old: &Billing, free_coupon: Option<&str>, now_ms: i64) -> Billing {
+fn read(list: &Value, old: &Billing, free_coupon: Option<&str>) -> Billing {
     let subs = list["data"].as_array().map_or(&[][..], Vec::as_slice);
     let status = |s: &Value| s["status"].as_str().unwrap_or_default().to_string();
     let paid = |s: &Value| paid_until(s, old);
@@ -186,10 +186,7 @@ fn read(list: &Value, old: &Billing, free_coupon: Option<&str>, now_ms: i64) -> 
         };
         (rank, paid(s), s["created"].as_i64())
     });
-    let mut new = Billing {
-        checked_ms: Some(now_ms),
-        ..old.clone()
-    };
+    let mut new = old.clone();
     let Some(sub) = best else {
         return new;
     };
@@ -270,10 +267,14 @@ async fn refunded(service: &Service, subscription: &str) -> Result<bool, StripeE
 /// Cancels `account`'s subscription if its last payment was refunded in full:
 /// Stripe keeps it running and would charge again. Stripe refunds on its own
 /// too, as the seller. Call it holding the account's lock, right after [`ask`].
-async fn end_refunded(state: &AppState, service: &Service, account: Account) -> Result<(), Failed> {
+async fn end_refunded(
+    state: &AppState,
+    service: &Service,
+    account: Account,
+) -> Result<Account, Failed> {
     let b = &account.billing;
     let Some(subscription) = &b.subscription else {
-        return Ok(());
+        return Ok(account);
     };
     // Also while Stripe still tries to collect the next payment.
     let charges = b
@@ -281,13 +282,13 @@ async fn end_refunded(state: &AppState, service: &Service, account: Account) -> 
         .as_deref()
         .is_some_and(|s| is_running(s) && s != "trialing");
     if !charges || b.free {
-        return Ok(());
+        return Ok(account);
     }
     if !refunded(service, subscription)
         .await
         .map_err(Failed::Refund)?
     {
-        return Ok(());
+        return Ok(account);
     }
     let path = format!("subscriptions/{subscription}");
     let cancelled = service.client.delete(&path).await;
@@ -296,8 +297,7 @@ async fn end_refunded(state: &AppState, service: &Service, account: Account) -> 
         account = account.id,
         "billing: the last payment was refunded; the subscription is cancelled"
     );
-    ask(state, service, account).await?;
-    Ok(())
+    ask(state, service, account).await
 }
 
 /// Asks Stripe about `account`'s customer and stores the answer. Call it
@@ -308,12 +308,7 @@ async fn ask(state: &AppState, service: &Service, account: Account) -> Result<Ac
     };
     let list = subscriptions(service, &customer).await?;
     let old = &account.billing;
-    let mut billing = read(
-        &list,
-        old,
-        service.cfg.free_coupon.as_deref(),
-        state.now_ms(),
-    );
+    let mut billing = read(&list, old, service.cfg.free_coupon.as_deref());
     let pays = !matches!(billing.status.as_deref(), None | Some("trialing"));
     if pays && !billing.free && billing.first_paid_ms.is_none() {
         billing.first_paid_ms = first_payment(service, &customer).await?;
@@ -349,18 +344,14 @@ pub(crate) async fn refresh(
     account: &Account,
 ) -> Result<(), Failed> {
     if let Some((_guard, account)) = lock(state, service, account).await? {
-        let checked_ms = account.billing.checked_ms;
         let account = ask(state, service, account).await?;
-        let (id, billing) = (account.id, account.billing.clone());
-        if let Err(e) = end_refunded(state, service, account).await {
-            // Still due, so that the next hour's check tries again.
-            let billing = Billing {
-                checked_ms,
-                ..billing
-            };
-            state.db.set_billing(id, billing).await?;
-            return Err(e);
-        }
+        let account = end_refunded(state, service, account).await?;
+        // Only now: after a failure it stays due for the next hour's check.
+        let billing = Billing {
+            checked_ms: Some(state.now_ms()),
+            ..account.billing
+        };
+        state.db.set_billing(account.id, billing).await?;
     }
     Ok(())
 }
@@ -1170,8 +1161,6 @@ pub(crate) async fn webhook(
 mod tests {
     use super::*;
 
-    const NOW: i64 = 5_000_000;
-
     fn sub(id: &str, status: &str, more: Value) -> Value {
         let mut s = json!({
             "id": id, "status": status, "created": 100,
@@ -1190,7 +1179,7 @@ mod tests {
     }
 
     fn after(old: &Billing, subs: Vec<Value>) -> Billing {
-        read(&json!({ "data": subs }), old, Some("free1"), NOW)
+        read(&json!({ "data": subs }), old, Some("free1"))
     }
 
     #[test]
@@ -1328,9 +1317,7 @@ mod tests {
     #[test]
     fn an_empty_list_keeps_the_last_answer() {
         let old = after(&Billing::default(), vec![sub("s", "active", json!({}))]);
-        let mut again = after(&old, vec![]);
-        assert_eq!(again.checked_ms, Some(NOW));
-        again.checked_ms = old.checked_ms;
+        let again = after(&old, vec![]);
         assert_eq!(again, old);
     }
 }

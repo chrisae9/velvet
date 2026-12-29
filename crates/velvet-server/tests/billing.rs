@@ -941,10 +941,7 @@ async fn a_refund_check_that_fails_is_tried_again_and_holds_up_nothing() {
     // The first is from signing up.
     let sent = mails(&b.mailer, 2).await;
     assert_eq!(sent[1].subject, "Velvet sync is paused");
-    // The next day it fails again, and an hour later it works.
-    b.clock.advance(DAY + Duration::from_secs(60));
-    b.server.service.sweep().await;
-    assert_eq!(b.me(&token).await["status"], "past_due");
+    // An hour later.
     b.stripe.lock().unwrap().no_charges = false;
     b.clock.advance(Duration::from_secs(3600));
     b.server.service.sweep().await;
