@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControl, FormControlLabel, InputLabel, Link, MenuItem, Radio, RadioGroup, Select, TextField, Typography } from "@mui/material";
 import { ResendEmail } from "../account/AccountDialog";
 import { passwordErrorText } from "../account/PasswordPrompt";
+import { CodeForm, needsCode } from "../account/CodeForm";
 import { ForgotPassword } from "../account/ForgotPassword";
 import { SignInFlow } from "../account/SignInFlow";
 import type { Plan } from "../core/generated/Plan";
@@ -239,19 +240,35 @@ function SignIn({
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // The password was right; the account asks for a code too.
+  const [second, setSecond] = useState(false);
   if (creating) return <SignInFlow start="create" onDone={onCreated} onBack={() => setCreating(false)} />;
-  const submit = async () => {
+  const submit = async (code?: string) => {
     if (!engine) return;
     setBusy(true);
     setError(null);
     try {
-      onSignedIn(await engine.call<BillingSession>({ op: "billingLogin", email, password }));
+      onSignedIn(await engine.call<BillingSession>({ op: "billingLogin", email, password, ...(code !== undefined && { code }) }));
       setBusy(false);
     } catch (e) {
-      setError(e);
+      if (needsCode(e)) setSecond(true);
+      else setError(e);
       setBusy(false);
     }
   };
+  if (second) {
+    return (
+      <CodeForm
+        busy={busy}
+        error={error !== null && <Alert severity="error">{errorText(error)}</Alert>}
+        onSubmit={(c) => void submit(c)}
+        onBack={() => {
+          setSecond(false);
+          setError(null);
+        }}
+      />
+    );
+  }
   return (
     <Box
       component="form"

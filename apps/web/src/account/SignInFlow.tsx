@@ -29,6 +29,7 @@ import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
 import { Icon } from "../app/Icon";
 import { ExportButton } from "../settings/ImportExport";
+import { CodeForm, needsCode } from "./CodeForm";
 import { ForgotPassword } from "./ForgotPassword";
 import { StrengthMeter, longEnough } from "./StrengthMeter";
 import { errorText } from "../lib/errorText";
@@ -119,6 +120,8 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
   const [error, setError] = useState<string | null>(null);
   // The account has no subscription; this site has the page for it when it is this site's server.
   const [unsubscribed, setUnsubscribed] = useState(false);
+  // The password was right; the account asks for a code too.
+  const [second, setSecond] = useState(false);
   // Bumped by every op and by Back: an answer for an older one is dropped.
   const generation = useRef(0);
   // The worker holds a sign-in (a session) for this flow.
@@ -211,6 +214,10 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
       land(next);
     } catch (e) {
       if (mine !== generation.current) return;
+      if (needsCode(e)) {
+        setSecond(true);
+        return;
+      }
       setError(signInErrorText(e));
       // A mistyped or wrong key keeps the key step (and its session); any other failure ended the sign-in.
       const kind = e instanceof EngineError ? e.kind : null;
@@ -233,6 +240,11 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     if (active.current) cancelInWorker();
     if (step !== null && step.step !== "unconfirmed") {
       setStep(null);
+      setSecond(false);
+      return;
+    }
+    if (second) {
+      setSecond(false);
       return;
     }
     onBack();
@@ -378,6 +390,10 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
         )}
       </Box>
     );
+  }
+
+  if (start === "signin" && second) {
+    return <CodeForm busy={busy} status={status("Signing in…")} error={errorLine} onSubmit={(code) => void run({ op: "login", server, email, password, code })} onBack={back} />;
   }
 
   if (start === "signin") {

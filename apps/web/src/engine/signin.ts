@@ -37,7 +37,7 @@ export type SignInDeps = {
   normalizeServer(server: string): string;
   info(server: string): Promise<ServerInfo>;
   signup(server: string, email: string, password: string, deviceName: string, invite: string | null): Promise<Signed>;
-  login(server: string, email: string, password: string, deviceName: string): Promise<Signed>;
+  login(server: string, email: string, password: string, deviceName: string, code?: string): Promise<Signed>;
   redeem(server: string, grant: string, deviceName: string): Promise<Signed>;
   logout(server: string, token: string): Promise<void>;
   me(server: string, token: string): Promise<Me>;
@@ -466,9 +466,9 @@ export function createSignIn(deps: SignInDeps) {
       return start(srv, email.trim(), true, () => deps.signup(srv, email.trim(), password, deps.deviceName, invite), null);
     },
 
-    login(server: string, email: string, password: string): Promise<SignInStep> {
+    login(server: string, email: string, password: string, code?: string): Promise<SignInStep> {
       const srv = deps.normalizeServer(server);
-      return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName), null, password);
+      return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName, code), null, password);
     },
 
     /** A pairing code. One the core refuses throws its error as it is. */

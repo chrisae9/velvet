@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Page } from "@playwright/test";
-import { type VelvetServer, TEST_PASSWORD, expect, freePort, openApp, routeSync, spawnVelvetServer, test } from "./fixtures";
+import { type VelvetServer, TEST_PASSWORD, appCode, expect, freePort, openApp, routeSync, spawnVelvetServer, test } from "./fixtures";
 import { type SmtpSink, startSmtpSink } from "./smtpSink";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -196,6 +196,31 @@ test("someone who isn't signed in can manage a lapsed subscription, and nothing 
     expect(sessions(email)).toBe(before);
     await openApp(other, { paired: false });
     expect(await other.evaluate(() => window.__velvet!.call({ op: "deviceMode" }))).toBe("welcome");
+  } finally {
+    await other.context().close();
+  }
+});
+
+test("its sign-in asks for the second step's code", async ({ freshPage: page, browser }) => {
+  await open(page);
+  const email = await confirmedAccount(page);
+  subscribe(email, "active", 20);
+  const secret = await page.evaluate(async (password) => {
+    const { secret } = await window.__velvet!.call<{ secret: string }>({ op: "secondStepApp", password });
+    return secret;
+  }, TEST_PASSWORD);
+  await page.evaluate((code) => window.__velvet!.call({ op: "secondStepConfirm", code }), appCode(secret));
+  const other = await (await browser.newContext()).newPage();
+  try {
+    await open(other);
+    await go(other, "#/billing");
+    await other.getByRole("textbox", { name: "Email" }).fill(email);
+    await other.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await button(other, "Sign in").click();
+    // (The code that turned it on is used up: the next one.)
+    await other.getByLabel("Code", { exact: true }).fill(appCode(secret, 1));
+    await button(other, "Sign in").click();
+    await expect(other.getByText(`Signed in as ${email}`)).toBeVisible();
   } finally {
     await other.context().close();
   }

@@ -54,7 +54,7 @@ async fn info_signup_login_me() {
     assert_eq!(me.client_id, up.client_id);
     assert_eq!(me.key_format, 2);
 
-    let in_ = api.login(&email, PASSWORD, "phone").await.unwrap();
+    let in_ = api.login(&email, PASSWORD, "phone", None).await.unwrap();
     assert_eq!(in_.client_id, up.client_id);
     assert_eq!(in_.key_format, KeyFormat::Raw);
     assert_ne!(in_.session, up.session);
@@ -69,8 +69,8 @@ async fn wrong_password_and_unknown_email_are_the_same_error() {
     let api = api(&server);
     let email = email();
     api.signup(&email, PASSWORD, "laptop", None).await.unwrap();
-    let wrong = code(api.login(&email, "not the password", "x").await);
-    let unknown = code(api.login("nobody@example.test", PASSWORD, "x").await);
+    let wrong = code(api.login(&email, "not the password", "x", None).await);
+    let unknown = code(api.login("nobody@example.test", PASSWORD, "x", None).await);
     assert_eq!((wrong.0, wrong.1.as_str()), (401, "wrong_credentials"));
     assert_eq!(wrong, unknown);
 }
@@ -212,8 +212,8 @@ async fn password_change_revokes_listed_sessions() {
     );
     api.me(&kept.session).await.unwrap();
     api.me(&account.session).await.unwrap();
-    api.login(&account.email, new, "x").await.unwrap();
-    let (_, c, _) = code(api.login(&account.email, PASSWORD, "x").await);
+    api.login(&account.email, new, "x", None).await.unwrap();
+    let (_, c, _) = code(api.login(&account.email, PASSWORD, "x", None).await);
     assert_eq!(c, "wrong_credentials");
 }
 
@@ -277,7 +277,7 @@ async fn delete_account_signs_out() {
         api.me(&account.session).await.unwrap_err(),
         VelvetError::SignedOut
     );
-    let (_, c, _) = code(api.login(&account.email, PASSWORD, "x").await);
+    let (_, c, _) = code(api.login(&account.email, PASSWORD, "x", None).await);
     assert_eq!(c, "wrong_credentials");
 }
 

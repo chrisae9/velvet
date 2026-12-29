@@ -128,7 +128,8 @@ export type Request = { id: number } & (
   /** The account (resolves to an `AccountState`). */
   | { op: "account" }
   | { op: "signup"; server: string; email: string; password: string; invite: string | null }
-  | { op: "login"; server: string; email: string; password: string }
+  /** `code`: once this failed with `second_step_required`, the authenticator app's or a recovery code. */
+  | { op: "login"; server: string; email: string; password: string; code?: string }
   /** A pairing code. */
   | { op: "redeemCode"; code: string }
   /** At the `key` step: 24 words or the raw key. */
@@ -143,7 +144,7 @@ export type Request = { id: number } & (
   /** What the server sells (resolves to a `Plan`). In these, `session` is the billing page's own; null: this device's. */
   | { op: "billingPlan"; session: BillingSession | null }
   /** Signs in for one billing page alone (resolves to its `BillingSession`). Nothing is stored; the page ends it. */
-  | { op: "billingLogin"; email: string; password: string }
+  | { op: "billingLogin"; email: string; password: string; code?: string }
   | { op: "billingLogout"; session: BillingSession }
   /** The account the billing page is for (resolves to a `Me`, or null when nobody is signed in). */
   | { op: "billingMe"; session: BillingSession | null }
@@ -166,6 +167,14 @@ export type Request = { id: number } & (
   /** `revoke`: the ids of sessions to sign out. */
   | { op: "changePassword"; current: string; next: string; revoke: number[] }
   | { op: "verifyResend" }
+  /** Two-step sign-in (resolves to a `SecondStep`). */
+  | { op: "secondStep" }
+  /** A new authenticator app (resolves to an `AppSetup`); `secondStepConfirm` puts it to use. */
+  | { op: "secondStepApp"; password: string }
+  /** Resolves to the recovery codes, or null when the ones there are stay. */
+  | { op: "secondStepConfirm"; code: string }
+  | { op: "secondStepRecoveryCodes"; password: string }
+  | { op: "secondStepOff"; password: string }
   | { op: "verifyEmail"; token: string }
   /** `server`: null for this site's. */
   | { op: "resetRequest"; server: string | null; email: string }

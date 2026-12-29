@@ -173,7 +173,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     normalizeServer: (s) => VelvetWasm.normalizeServer(s),
     info: async (server) => JSON.parse(await VelvetWasm.accountInfo(server)) as ServerInfo,
     signup: (server, email, password, name, invite) => newSession(VelvetWasm.signup(server, email, password, name, invite)),
-    login: (server, email, password, name) => newSession(VelvetWasm.login(server, email, password, name)),
+    login: (server, email, password, name, code) => newSession(VelvetWasm.login(server, email, password, name, code)),
     redeem: (server, grant, name) => newSession(VelvetWasm.redeem(server, grant, name)),
     logout: (server, token) => VelvetWasm.logout(server, token),
     me,
@@ -644,7 +644,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "signup":
         return signInOp(() => signIn.signup(req.server, req.email, req.password, req.invite));
       case "login":
-        return signInOp(() => signIn.login(req.server, req.email, req.password));
+        return signInOp(() => signIn.login(req.server, req.email, req.password, req.code));
       case "redeemCode":
         return signInOp(() => signIn.redeemCode(req.code));
       case "signInKey":
@@ -684,7 +684,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return billingPlan(req.session);
       case "billingLogin": {
         const server = ownSyncUrl(self.location.origin);
-        const { token } = JSON.parse(await VelvetWasm.login(server, req.email.trim(), req.password, "Billing page")) as { token: string };
+        const { token } = JSON.parse(await VelvetWasm.login(server, req.email.trim(), req.password, "Billing page", req.code)) as { token: string };
         const own: BillingSession = { server, token };
         return own;
       }
@@ -734,6 +734,25 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "verifyResend":
         await withSession((x) => VelvetWasm.verifyResend(x.server, x.token));
         return null;
+      case "secondStep":
+        return withSession(async (x) => JSON.parse(await VelvetWasm.secondStep(x.server, x.token)) as unknown);
+      case "secondStepApp": {
+        const password = req.password;
+        return withSession(async (x) => JSON.parse(await VelvetWasm.secondStepApp(x.server, x.token, password)) as unknown);
+      }
+      case "secondStepConfirm": {
+        const code = req.code;
+        return withSession(async (x) => JSON.parse(await VelvetWasm.secondStepConfirm(x.server, x.token, code)) as unknown);
+      }
+      case "secondStepRecoveryCodes": {
+        const password = req.password;
+        return withSession(async (x) => JSON.parse(await VelvetWasm.secondStepRecoveryCodes(x.server, x.token, password)) as unknown);
+      }
+      case "secondStepOff": {
+        const password = req.password;
+        await withSession((x) => VelvetWasm.secondStepOff(x.server, x.token, password));
+        return null;
+      }
       // The emailed links open on this site: its own server.
       case "verifyEmail":
         await VelvetWasm.verifyEmail(ownSyncUrl(self.location.origin), req.token);
