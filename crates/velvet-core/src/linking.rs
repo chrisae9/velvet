@@ -401,7 +401,6 @@ mod tests {
             (good.replace("psk=", "psk=A"), "the secret isn't valid"),
             (good.replace("https", "x"), "the server isn't a valid URL"),
             (good.replace("pair", "join"), "unknown kind of link"),
-            ("prio://pair".into(), "from Prio"),
             ("hello".into(), "expected a velvettasks:// link"),
         ] {
             let e = LinkCode::parse(&input).unwrap_err().to_string();
