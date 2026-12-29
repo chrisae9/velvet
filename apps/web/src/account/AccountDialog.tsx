@@ -10,6 +10,7 @@ import { DevicesPanel } from "./DevicesPanel";
 import { KeyPanel } from "./KeyPanel";
 import { PairPanel } from "./PairPanel";
 import { PasswordPrompt, passwordErrorText } from "./PasswordPrompt";
+import { SecondStepPanel } from "./SecondStepPanel";
 import { TaskwarriorPanel } from "./TaskwarriorPanel";
 import { TokenDialog } from "./TokenDialog";
 
@@ -227,6 +228,11 @@ function AccountContent({ onClose }: { onClose(): void }) {
             </Button>
           </Box>
         </Section>
+        {me !== null && !unconfirmed && (
+          <Section title="Two-step sign-in">
+            <SecondStepPanel />
+          </Section>
+        )}
         <Section title="Devices">
           {unconfirmed && <Typography color="text.secondary">Confirm your email to add devices and tokens.</Typography>}
           <DevicesPanel version={devicesVersion} unconfirmed={unconfirmed} />

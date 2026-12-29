@@ -155,6 +155,32 @@ pub struct Me {
     pub billing: Option<Billing>,
 }
 
+/// `GET second-step`: two-step sign-in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SecondStep {
+    /// On: signing in takes a code from an authenticator app.
+    pub app: bool,
+    /// How many recovery codes are left.
+    pub recovery_codes: u32,
+}
+
+/// A new secret for an authenticator app, not in use until confirmed. No
+/// `Debug`: it is one.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct AppSetup {
+    /// To type in.
+    pub secret: String,
+    /// For a QR code.
+    pub uri: String,
+}
+
+#[derive(Deserialize)]
+struct RecoveryCodes {
+    recovery_codes: Option<Vec<String>>,
+}
+
 /// The account's subscription, in [`Me`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -371,7 +397,7 @@ pub fn error_of(resp: &HttpResponse) -> VelvetError {
         (403, "email_unconfirmed") => return VelvetError::EmailUnconfirmed,
         _ => {}
     }
-    let message = if status == 429 {
+    let message = if status == 429 && code != "too_many_codes" {
         match resp.retry_after {
             Some(secs) => format!("too many attempts; try again in {secs} seconds"),
             None => "too many attempts; try again later".to_string(),
@@ -485,8 +511,19 @@ impl<H: Http> AccountApi<H> {
         signed_in(&self.send("POST", "signup", None, Some(body)).await?)
     }
 
-    pub async fn login(&self, email: &str, password: &str, device_name: &str) -> Result<SignedIn> {
-        let body = json!({ "email": email, "password": password, "device_name": device_name });
+    /// `code`: the second step's, once the server answered
+    /// `second_step_required`: the authenticator app's, or a recovery code.
+    pub async fn login(
+        &self,
+        email: &str,
+        password: &str,
+        device_name: &str,
+        code: Option<&str>,
+    ) -> Result<SignedIn> {
+        let mut body = json!({ "email": email, "password": password, "device_name": device_name });
+        if let Some(code) = code {
+            body["code"] = json!(code);
+        }
         signed_in(&self.send("POST", "login", None, Some(body)).await?)
     }
 
@@ -611,6 +648,61 @@ impl<H: Http> AccountApi<H> {
         self.send("POST", "password", Some(session), Some(body))
             .await?;
         Ok(())
+    }
+
+    /// Whether signing in takes a code. Needs a device session, as the rest of
+    /// the second step's calls.
+    pub async fn second_step(&self, session: &Session) -> Result<SecondStep> {
+        parse(&self.send("GET", "second-step", Some(session), None).await?)
+    }
+
+    /// A new secret for an authenticator app; `second_step_confirm` puts it to
+    /// use.
+    pub async fn second_step_app(&self, session: &Session, password: &str) -> Result<AppSetup> {
+        self.second_step_post(session, "/app", json!({ "password": password }))
+            .await
+    }
+
+    /// Turns two-step sign-in on with a code from the app, or moves it to the
+    /// new app. The recovery codes, or `None` when the ones there are stay.
+    pub async fn second_step_confirm(
+        &self,
+        session: &Session,
+        code: &str,
+    ) -> Result<Option<Vec<String>>> {
+        let made: RecoveryCodes = self
+            .second_step_post(session, "/app/confirm", json!({ "code": code }))
+            .await?;
+        Ok(made.recovery_codes)
+    }
+
+    /// New recovery codes; the old ones stop working.
+    pub async fn second_step_recovery_codes(
+        &self,
+        session: &Session,
+        password: &str,
+    ) -> Result<Vec<String>> {
+        let made: RecoveryCodes = self
+            .second_step_post(session, "/recovery-codes", json!({ "password": password }))
+            .await?;
+        Ok(made.recovery_codes.unwrap_or_default())
+    }
+
+    pub async fn second_step_off(&self, session: &Session, password: &str) -> Result<()> {
+        let body = json!({ "password": password });
+        self.send("POST", "second-step/off", Some(session), Some(body))
+            .await?;
+        Ok(())
+    }
+
+    async fn second_step_post<T: serde::de::DeserializeOwned>(
+        &self,
+        session: &Session,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<T> {
+        let path = format!("second-step{path}");
+        parse(&self.send("POST", &path, Some(session), Some(body)).await?)
     }
 
     /// Checks the password, nothing else. Needs a device session; a wrong

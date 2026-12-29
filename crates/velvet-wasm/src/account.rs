@@ -128,16 +128,17 @@ impl VelvetWasm {
         Ok(signed_in(s))
     }
 
-    /// `{token, client_id, key_format}`.
+    /// `{token, client_id, key_format}`. `code`: the second step's.
     pub async fn login(
         server: String,
         email: String,
         password: String,
         device_name: String,
+        code: Option<String>,
     ) -> Res<String> {
         let api = server_api(&server)?;
         let s = api
-            .login(&email, &password, &device_name)
+            .login(&email, &password, &device_name, code.as_deref())
             .await
             .map_err(js_err)?;
         Ok(signed_in(s))
@@ -148,6 +149,45 @@ impl VelvetWasm {
         let api = server_api(&server)?;
         let s = api.redeem(&grant, &device_name).await.map_err(js_err)?;
         Ok(signed_in(s))
+    }
+
+    /// `SecondStep`.
+    #[wasm_bindgen(js_name = secondStep)]
+    pub async fn second_step(server: String, token: String) -> Res<String> {
+        let api = server_api(&server)?;
+        to_json(&api.second_step(&session(token)?).await.map_err(js_err)?)
+    }
+
+    /// `AppSetup`.
+    #[wasm_bindgen(js_name = secondStepApp)]
+    pub async fn second_step_app(server: String, token: String, password: String) -> Res<String> {
+        let (api, s) = (server_api(&server)?, session(token)?);
+        to_json(&api.second_step_app(&s, &password).await.map_err(js_err)?)
+    }
+
+    /// The recovery codes (`string[]`), or `null` when the ones there are stay.
+    #[wasm_bindgen(js_name = secondStepConfirm)]
+    pub async fn second_step_confirm(server: String, token: String, code: String) -> Res<String> {
+        let (api, s) = (server_api(&server)?, session(token)?);
+        to_json(&api.second_step_confirm(&s, &code).await.map_err(js_err)?)
+    }
+
+    /// New recovery codes (`string[]`).
+    #[wasm_bindgen(js_name = secondStepRecoveryCodes)]
+    pub async fn second_step_recovery_codes(
+        server: String,
+        token: String,
+        password: String,
+    ) -> Res<String> {
+        let (api, s) = (server_api(&server)?, session(token)?);
+        let codes = api.second_step_recovery_codes(&s, &password).await;
+        to_json(&codes.map_err(js_err)?)
+    }
+
+    #[wasm_bindgen(js_name = secondStepOff)]
+    pub async fn second_step_off(server: String, token: String, password: String) -> Res<()> {
+        let (api, s) = (server_api(&server)?, session(token)?);
+        api.second_step_off(&s, &password).await.map_err(js_err)
     }
 
     /// Revokes the session `token`.

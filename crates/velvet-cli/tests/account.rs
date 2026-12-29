@@ -1238,8 +1238,8 @@ fn password_change_revokes_others_and_keeps_listed() {
     assert!(!signed_out(&keep));
     assert!(signed_out(&gone) && signed_out(&acct));
     let http = api(&acct);
-    assert!(block_on(http.login(&acct.email, STRONG, "x")).is_ok());
-    assert!(block_on(http.login(&acct.email, &acct.password, "x")).is_err());
+    assert!(block_on(http.login(&acct.email, STRONG, "x", None)).is_ok());
+    assert!(block_on(http.login(&acct.email, &acct.password, "x", None)).is_err());
     ok(a, &["sync"]);
 }
 
@@ -1265,7 +1265,7 @@ fn weak_password_needs_confirmation() {
     );
     // Nothing changed: the old password works, the other session is alive.
     let http = api(&acct);
-    assert!(block_on(http.login(&acct.email, &acct.password, "x")).is_ok());
+    assert!(block_on(http.login(&acct.email, &acct.password, "x", None)).is_ok());
     assert!(!signed_out(&acct));
     let out = run(
         a,
@@ -1273,7 +1273,7 @@ fn weak_password_needs_confirmation() {
         &format!("{}{weak}\n{weak}\ny\n", password_line()),
     );
     assert_eq!(out.code, 0, "{}", out.all());
-    assert!(block_on(http.login(&acct.email, weak, "x")).is_ok());
+    assert!(block_on(http.login(&acct.email, weak, "x", None)).is_ok());
 }
 
 #[test]
@@ -1843,7 +1843,7 @@ fn account_delete_keeps_local_tasks() {
     assert!(a.join("encryption.key").exists());
     assert_eq!(cli_titles(a), ["mine"]);
     assert!(signed_out(&acct));
-    assert!(block_on(api(&acct).login(&acct.email, &acct.password, "x")).is_err());
+    assert!(block_on(api(&acct).login(&acct.email, &acct.password, "x", None)).is_err());
 }
 
 /// An agent token with `scopes` (plus `sync`), made through the API.

@@ -453,7 +453,7 @@ impl Account {
     /// Another device of the same account: a new sign-in, so a new session.
     pub async fn device(&self) -> Account {
         let signed = Account::api(&self.server)
-            .login(&self.email, &self.password, "test device")
+            .login(&self.email, &self.password, "test device", None)
             .await
             .expect("sign in another test device");
         Account {

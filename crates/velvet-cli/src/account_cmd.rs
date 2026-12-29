@@ -307,7 +307,7 @@ pub async fn login(engine: &Engine, dir: &Path, json: bool, args: LoginArgs) -> 
     };
     let device = args.device_name.clone().unwrap_or_else(default_device_name);
     let api = api(&server)?;
-    let signed = match api.login(&email, &password, &device).await {
+    let signed = match api.login(&email, &password, &device, None).await {
         Ok(s) => s,
         Err(e) => return Err(login_error(&api, e).await),
     };

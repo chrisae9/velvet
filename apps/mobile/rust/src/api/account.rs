@@ -77,9 +77,12 @@ pub async fn login(
     device_name: String,
 ) -> BridgeResult<SignedInDto> {
     let api = server_api(&server)?;
-    on_own_thread(
-        move || async move { Ok(api.login(&email, &password, &device_name).await?.into()) },
-    )
+    on_own_thread(move || async move {
+        Ok(api
+            .login(&email, &password, &device_name, None)
+            .await?
+            .into())
+    })
     .await
 }
 
