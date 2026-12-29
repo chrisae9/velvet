@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api`, `held`, `hold`, `one_call_api`, `server_api`, `session_config`, `session`
+// These functions are ignored because they are not marked as `pub`: `api`, `forget`, `held`, `hold`, `one_call_api`, `server_api`, `session_config`, `session`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OneCallHttp`, `SessionConfig`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `call`, `clone`
 
