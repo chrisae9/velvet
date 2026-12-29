@@ -535,6 +535,12 @@ class _SignInFlowState extends State<SignInFlow> {
         'Enter the code from your authenticator app, or a recovery code.',
       ),
       _gap,
+      // Passkeys work on the web only.
+      const Text(
+        'Only have a passkey? Go back and choose “Set up with a code”. '
+        'A signed-in device shows the code under Set up another device.',
+      ),
+      _gap,
       TextField(
         key: const ValueKey('second-step-code'),
         controller: _secondCode,

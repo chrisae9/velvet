@@ -311,6 +311,10 @@ pub async fn login(engine: &Engine, dir: &Path, json: bool, args: LoginArgs) -> 
     if let Err(VelvetError::Account { code, .. }) = &signed
         && code == "second_step_required"
     {
+        // Passkeys work on the web only.
+        eprintln!(
+            "Only have a passkey? Use `velvet join` with a setup code from a signed-in device (Settings, Set up another device)."
+        );
         let label = "Code from your authenticator app, or a recovery code: ";
         let code = if args.key_stdin {
             match prompt::tty_secret(label)? {
