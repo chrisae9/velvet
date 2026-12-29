@@ -158,6 +158,9 @@ class _AccountScreenState extends State<AccountScreen> {
   /// A password change signed Taskwarrior out.
   bool _taskwarriorOut = false;
 
+  /// Delete account waits for the server's answer.
+  bool _asking = false;
+
   /// Signing out or deleting from here: this screen leaves by itself.
   bool _leaving = false;
 
@@ -328,7 +331,10 @@ class _AccountScreenState extends State<AccountScreen> {
     final accounts = VelvetScope.of(context).accounts;
     // Asked now: they may have subscribed since the screen opened. Without an
     // answer nothing is deleted.
-    setState(() => _error = null);
+    setState(() {
+      _error = null;
+      _asking = true;
+    });
     String? warning;
     try {
       warning = (await accounts.me()).subscription?.deleteWarning;
@@ -338,6 +344,8 @@ class _AccountScreenState extends State<AccountScreen> {
         if (mounted) setState(() => _error = passwordErrorText(e));
         return;
       }
+    } finally {
+      if (mounted) setState(() => _asking = false);
     }
     if (!mounted) return;
     _leaving = true;
@@ -499,7 +507,7 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
           TextButton(
             style: danger,
-            onPressed: _account == null ? null : _delete,
+            onPressed: _account == null || _asking ? null : _delete,
             child: const Text('Delete account'),
           ),
         ],
