@@ -252,6 +252,10 @@ async fn billed() -> Billed {
 }
 
 async fn billed_with(change: impl FnOnce(&mut StripeConfig)) -> Billed {
+    billed_as(SignupMode::Open, change).await
+}
+
+async fn billed_as(signup: SignupMode, change: impl FnOnce(&mut StripeConfig)) -> Billed {
     let stripe = Stripe::default();
     let addr = serve(Router::new().fallback(fake).with_state(stripe.clone())).await;
     let api = format!("http://{addr}");
@@ -262,6 +266,7 @@ async fn billed_with(change: impl FnOnce(&mut StripeConfig)) -> Billed {
     let build = move |cfg| VelvetServer::with_mailer(cfg, m, c).unwrap();
     let set = |cfg: &mut Config| {
         settings(&api)(cfg);
+        cfg.signup = signup;
         change(cfg.stripe.as_mut().unwrap());
     };
     let server = TestServer::start_built(dir.path(), set, build).await;
@@ -1702,6 +1707,39 @@ async fn a_free_link_needs_no_card() {
     assert_eq!((&me["free"], &me["sync"]), (&json!(true), &json!("on")));
     assert_eq!(me["delete_warning"], Value::Null);
     assert_eq!(checkout("FRIENDS").await.0, 409);
+}
+
+#[tokio::test]
+async fn with_signup_closed_only_a_free_link_lets_people_in() {
+    let b = billed_as(SignupMode::Closed, |_| {}).await;
+    {
+        let mut s = b.stripe.lock().unwrap();
+        s.codes.insert("FRIENDS".into(), "free1".into());
+        s.codes.insert("HALF".into(), "half_off".into());
+    }
+    let email = "friend@example.com";
+    let signup = async |code: Value| {
+        let body =
+            json!({ "email": email, "password": PASSWORD, "device_name": "phone", "invite": code });
+        let (status, body) = call(&b.server, "POST", "signup", None, body).await;
+        (status, body["error"].clone())
+    };
+    let made = async || b.server.db.account_by_email(email).await.unwrap().is_some();
+    assert_eq!(signup(Value::Null).await, (403, json!("signup_closed")));
+    assert!(b.calls().is_empty());
+    for code in ["NOPE", "HALF"] {
+        assert_eq!(signup(json!(code)).await, (404, json!("code_invalid")));
+    }
+    // Without Stripe's answer nobody gets in.
+    b.down(Some(500));
+    assert_eq!(
+        signup(json!("FRIENDS")).await,
+        (502, json!("billing_unavailable"))
+    );
+    b.down(None);
+    assert!(!made().await);
+    assert_eq!(signup(json!("FRIENDS")).await.0, 201);
+    assert!(made().await);
 }
 
 #[tokio::test]

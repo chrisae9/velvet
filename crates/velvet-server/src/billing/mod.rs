@@ -679,6 +679,12 @@ async fn free_code(service: &Service, code: &str) -> Result<String, ApiError> {
     Ok(id.to_string())
 }
 
+/// Whether `code`, from a free link, can still be used: `404 code_invalid` if
+/// not. With `SIGNUP=closed` it is what lets someone make an account.
+pub(crate) async fn check_free_code(state: &AppState, code: &str) -> Result<(), ApiError> {
+    free_code(service(state)?, code).await.map(drop)
+}
+
 /// The account's Stripe customer, made if it has none. Under the account's lock.
 async fn customer_of(
     state: &AppState,

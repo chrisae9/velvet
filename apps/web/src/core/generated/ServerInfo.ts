@@ -15,4 +15,8 @@ push: boolean,
 /**
  * The server's VAPID public key, base64url (`None` from an older server).
  */
-vapid_public_key: string | null, };
+vapid_public_key: string | null, 
+/**
+ * Whether it sells sync.
+ */
+billing: boolean, };

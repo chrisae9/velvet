@@ -25,7 +25,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 | Variable               | Default        | Meaning |
 | ---------------------- | -------------- | ------- |
 | `WEB_URL`              | (required)     | The web app's `http(s)://` address, e.g. `https://tasks.example.com`. Every emailed or printed link opens it. |
-| `SIGNUP`               | `closed`       | Who may create accounts: `closed` (only the operator, `admin create-user`), `invite` (with an invite code), `open` (anyone). |
+| `SIGNUP`               | `closed`       | Who may create accounts: `closed` (only the operator, `admin create-user`, and with billing on whoever has a [free link](#switching-billing-on)), `invite` (with an invite code), `open` (anyone). |
 | `SMTP_URL`             | unset          | SMTP server, e.g. `smtps://user:pass@mail.example.com:465`. Set it with `SMTP_FROM`, or neither: without them no email is sent (no address confirmation, no self-service reset). |
 | `SMTP_FROM`            | unset          | Sender, e.g. `Velvet <velvet@example.com>`. |
 | `LISTEN`               | `0.0.0.0:8080` | Address to listen on. |
@@ -297,6 +297,11 @@ Do this while the server still runs without billing, so that nobody's sync stops
 
 If billing was on before, run `admin billing-refresh` the same way first: people may have renewed.
 Emails about a lapse count from here again, and nothing is deleted before a new one went out.
+
+**Free links:** make a promotion code for `STRIPE_FREE_COUPON` in Stripe, with a limit and an end date if you
+like, and share `<WEB_URL>/#/free/<code>`. Whoever opens it can make an account, also with `SIGNUP=closed`
+(not with `invite`), and gets a free subscription without a card. Turning the code off stops new people; those
+who have it keep it.
 
 **Free accounts from Stripe's dashboard:** make a customer whose metadata has `velvet_account` set to
 the ACCOUNT ID from `list`, then a subscription with the coupon. The webhook links them; if it gets

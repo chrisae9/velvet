@@ -18,7 +18,11 @@ export const FREE = "Free. No card needed.";
 export const TAX = "Plus tax, if any.";
 export const WHERE = "Where do you live?";
 export const ELSEWHERE = "Somewhere else";
-export const NOT_THERE = "Sync isn't available in your country yet.";
+/** Before a link to {@link SELF_HOST}. */
+export const NOT_THERE = "Unfortunately, Velvet Tasks Sync isn't available in your country yet. We're making sure we comply with all local rules first. In the meantime, you can ";
+export const SELF_HOST = "https://github.com/porplehq/velvet/blob/main/docs/self-hosting.md";
+/** The server sells sync, but only a free link lets new people in. */
+export const COMING_SOON = "Velvet Tasks Sync is coming soon.";
 export const NO_SALES = "This server doesn't sell subscriptions.";
 export const NO_STRIPE = "Couldn't reach Stripe. Try again in a moment.";
 

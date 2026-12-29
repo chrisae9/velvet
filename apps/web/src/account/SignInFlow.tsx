@@ -92,6 +92,8 @@ type Props = {
   email?: string;
   /** An invite code (from a signup link): the invite field shows, filled in. */
   invite?: string | null;
+  /** The code of a free link: it lets a new person in where nobody else can sign up. */
+  freeCode?: string | null;
   /** The server can't be changed (signing in again to the account this device has). */
   fixedServer?: boolean;
   /** Signed in (or signed up, waiting for the address to be confirmed); `applied` as the `done` step's. */
@@ -107,7 +109,7 @@ type Waiting = Exclude<SignInStep, { step: "done" } | { step: "unconfirmed" }>;
  * question), until it is done. Nothing is stored until the worker says `done` (or `unconfirmed`). Back or
  * Cancel once a session exists calls `signInCancel`, and so does leaving (unmount).
  */
-export function SignInFlow({ start, server: initialServer, email: initialEmail, invite: initialInvite, fixedServer = false, onDone, onBack }: Props) {
+export function SignInFlow({ start, server: initialServer, email: initialEmail, invite: initialInvite, freeCode = null, fixedServer = false, onDone, onBack }: Props) {
   const engine = useEngine();
   const snack = useSnack();
   const [server, setServer] = useState(initialServer ?? ownSyncUrl(location.origin));
@@ -394,7 +396,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
 
   if (start === "create") {
     const showInvite = known?.signup === "invite" || (initialInvite ?? null) !== null;
-    const submit = () => void run({ op: "signup", server, email, password, invite: invite.trim() === "" ? null : invite.trim() });
+    const submit = () => void run({ op: "signup", server, email, password, invite: invite.trim() || freeCode });
     return (
       <Box component="form" noValidate onSubmit={(e) => {
           e.preventDefault();
