@@ -344,7 +344,8 @@ class _SignInFlowState extends State<SignInFlow> {
   }
 
   String get _title => switch (_form) {
-    SignInStart.signIn => _second ? 'Two-step sign-in' : 'Sign in',
+    SignInStart.signIn =>
+      _second && _step == null ? 'Two-step sign-in' : 'Sign in',
     SignInStart.create => 'Create account',
     SignInStart.code => 'Set up with a code',
   };

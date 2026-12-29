@@ -102,6 +102,7 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, _submit);
     expect(code, findsNothing);
+    expect(find.text('Two-step sign-in'), findsNothing);
     expect(engine.callsTo('login').map((c) => c.args['code']), [
       null,
       null,
