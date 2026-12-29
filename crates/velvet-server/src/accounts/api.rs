@@ -103,7 +103,11 @@ pub(crate) fn router(billing: bool) -> Router<Arc<AppState>> {
         .route("/reset/request", post(reset_request))
         .route("/reset/confirm", post(reset_confirm))
         .route("/pair", post(pairing::create))
-        .route("/pair/redeem", post(pairing::redeem))
+        .route("/pair/join", post(pairing::join))
+        .route("/pair/wait", post(pairing::wait))
+        .route("/pair/status", post(pairing::status))
+        .route("/pair/approve", post(pairing::approve))
+        .route("/pair/deny", post(pairing::deny))
         .route("/rotate/begin", post(rotation::begin))
         .route("/rotate/commit", post(rotation::commit))
         .route("/rotate/abort", post(rotation::abort))
@@ -173,7 +177,12 @@ fn message(code: &str) -> &'static str {
         "rate_limited" => "Too many tries. Wait and try again.",
         "not_found" => "Not found.",
         "email_unconfirmed" => "Confirm your email address first.",
-        "grant_invalid" => "The pairing code is invalid, used or expired.",
+        "pairing_gone" => "This setup code has expired. Make a new one.",
+        "pairing_used" => {
+            "Another device used this code. On your other device, choose Don't link, then make a new code."
+        }
+        "pairing_approved" => "The device is linked already. Sign it out in Settings.",
+        "key_changed" => "The encryption key was replaced meanwhile. Make a new code.",
         "no_rotation" => "No key replacement is in progress for this device.",
         "rotation_incomplete" => "Upload the tasks under the new key first.",
         "token_invalid" => "The link is invalid, used or expired.",

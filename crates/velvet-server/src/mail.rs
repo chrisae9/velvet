@@ -123,6 +123,16 @@ pub fn verify_mail(web_url: &str, token: &str) -> (&'static str, String) {
 
 const NOT_YOU: &str = "If this wasn't you, change your password.";
 
+/// `name`: the new device's own words.
+pub fn device_linked(name: &str) -> (&'static str, String) {
+    (
+        "New device linked to Velvet",
+        format!(
+            "A device was linked to your Velvet account: {name}.\n\nIf this wasn't you, sign it out in Settings, then change your password and replace your encryption key.\n"
+        ),
+    )
+}
+
 /// What changed about two-step sign-in.
 pub enum SecondStep {
     On,
