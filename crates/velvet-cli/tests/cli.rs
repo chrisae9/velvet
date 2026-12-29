@@ -703,6 +703,27 @@ fn login_unreachable_leaves_setting() {
         "{}",
         out.all()
     );
+    // Two-step sign-in: the code is asked for after the password.
+    let logins = std::sync::atomic::AtomicUsize::new(0);
+    let second = http_server(move |_| {
+        let first = logins.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        let body = if first {
+            r#"{"error":"second_step_required","message":"Enter the code."}"#
+        } else {
+            r#"{"error":"wrong_code","message":"That code isn't right."}"#
+        };
+        format!(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let out = login(a, &second, &acct.email, &["123456"], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("That code isn't right."),
+        "{}",
+        out.all()
+    );
     let html = http_server(|_| {
         "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".to_string()
     });

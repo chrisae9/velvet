@@ -101,12 +101,15 @@ abstract class EngineApi {
     String deviceName,
     String? invite,
   );
+
+  /// [code]: the second step's.
   Future<SignedInDto> login(
     String server,
     String email,
     String password,
-    String deviceName,
-  );
+    String deviceName, [
+    String? code,
+  ]);
 
   /// A session from a pairing code's grant.
   Future<SignedInDto> redeem(String server, String grant, String deviceName);
@@ -435,13 +438,15 @@ class RustEngineApi implements EngineApi {
     String server,
     String email,
     String password,
-    String deviceName,
-  ) => _guardAsync(
+    String deviceName, [
+    String? code,
+  ]) => _guardAsync(
     () => account.login(
       server: server,
       email: email,
       password: password,
       deviceName: deviceName,
+      code: code,
     ),
   );
 

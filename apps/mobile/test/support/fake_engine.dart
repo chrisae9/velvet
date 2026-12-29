@@ -372,12 +372,18 @@ class FakeEngineApi implements EngineApi {
     String server,
     String email,
     String password,
-    String deviceName,
-  ) => _nextAsync(
+    String deviceName, [
+    String? code,
+  ]) => _nextAsync(
     FakeCall(
       'login',
       server: server,
-      args: {'email': email, 'password': password, 'deviceName': deviceName},
+      args: {
+        'email': email,
+        'password': password,
+        'deviceName': deviceName,
+        'code': code,
+      },
     ),
     () => signedInResult,
   );

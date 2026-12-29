@@ -92,10 +92,11 @@ class SignInEngine extends FakeEngineApi {
     String server,
     String email,
     String password,
-    String deviceName,
-  ) {
+    String deviceName, [
+    String? code,
+  ]) {
     log.add('login');
-    return super.login(server, email, password, deviceName);
+    return super.login(server, email, password, deviceName, code);
   }
 
   @override

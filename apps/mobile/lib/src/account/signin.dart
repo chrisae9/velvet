@@ -835,15 +835,21 @@ class SignIn {
     );
   }
 
-  /// Signs in on [server] with a password.
-  Future<SignInStep> login(String server, String email, String password) async {
+  /// Signs in on [server] with a password; [code] once that failed with
+  /// `second_step_required`: the authenticator app's, or a recovery code.
+  Future<SignInStep> login(
+    String server,
+    String email,
+    String password, [
+    String? code,
+  ]) async {
     final srv = engine.normalizeServer(server);
     final e = email.trim();
     return _start(
       srv,
       e,
       false,
-      () async => engine.login(srv, e, password, await deviceName()),
+      () async => engine.login(srv, e, password, await deviceName(), code),
       null,
       password,
     );

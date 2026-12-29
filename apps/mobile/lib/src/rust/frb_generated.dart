@@ -166,6 +166,7 @@ abstract class RustLibApi extends BaseApi {
     required String email,
     required String password,
     required String deviceName,
+    String? code,
   });
 
   Future<void> crateApiAccountLogout({
@@ -970,6 +971,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String email,
     required String password,
     required String deviceName,
+    String? code,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -979,6 +981,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(email, serializer);
           sse_encode_String(password, serializer);
           sse_encode_String(deviceName, serializer);
+          sse_encode_opt_String(code, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -991,7 +994,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiAccountLoginConstMeta,
-        argValues: [server, email, password, deviceName],
+        argValues: [server, email, password, deviceName, code],
         apiImpl: this,
       ),
     );
@@ -999,7 +1002,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAccountLoginConstMeta => const TaskConstMeta(
     debugName: "login",
-    argNames: ["server", "email", "password", "deviceName"],
+    argNames: ["server", "email", "password", "deviceName", "code"],
   );
 
   @override
