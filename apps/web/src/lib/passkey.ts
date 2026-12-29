@@ -16,7 +16,10 @@ const descriptors = (ids: string[]): PublicKeyCredentialDescriptor[] => ids.map(
 
 /** Whether this browser, on this page's address, can use the passkeys of `rpId` (a server elsewhere has its own page for that). */
 export const passkeysWork = (rpId: string | null | undefined): boolean =>
-  rpId === location.hostname && typeof PublicKeyCredential === "function" && "getPublicKey" in AuthenticatorAttestationResponse.prototype;
+  rpId === location.hostname && typeof PublicKeyCredential === "function";
+
+/** Whether it can make one here too: older browsers don't hand out the public key. */
+export const canAddPasskey = (rpId: string | null | undefined): boolean => passkeysWork(rpId) && "getPublicKey" in AuthenticatorAttestationResponse.prototype;
 
 /** What went wrong, for the person: browsers say little on purpose, and "cancelled" and "timed out" look the same. */
 function failed(e: unknown, otherwise: string): Error {
@@ -24,7 +27,7 @@ function failed(e: unknown, otherwise: string): Error {
   return new Error(otherwise);
 }
 
-/** Has the browser make a passkey. */
+/** Has the browser make a passkey. Call it straight from a click: Safari may refuse it otherwise. */
 export async function createPasskey(setup: PasskeySetup): Promise<NewPasskey> {
   let made: PublicKeyCredential;
   try {
@@ -54,7 +57,7 @@ export async function createPasskey(setup: PasskeySetup): Promise<NewPasskey> {
   };
 }
 
-/** Has the browser answer with one of the account's passkeys. */
+/** Has the browser answer with one of the account's passkeys; from a click, as `createPasskey`. */
 export async function askPasskey(request: PasskeyRequest): Promise<PasskeyAnswer> {
   let used: PublicKeyCredential;
   try {

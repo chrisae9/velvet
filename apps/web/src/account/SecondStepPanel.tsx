@@ -7,7 +7,7 @@ import type { PasskeySetup } from "../core/generated/PasskeySetup";
 import type { SecondStep } from "../core/generated/SecondStep";
 import { EngineError } from "../engine/rpc";
 import { fullDate, localTz } from "../lib/dateLabels";
-import { createPasskey, passkeysWork } from "../lib/passkey";
+import { canAddPasskey, createPasskey } from "../lib/passkey";
 import { useEngine } from "../state/EngineProvider";
 import { CopyButton } from "./CopyButton";
 import { PasswordPrompt, passwordErrorText } from "./PasswordPrompt";
@@ -26,6 +26,7 @@ export function SecondStepPanel() {
   const [state, setState] = useState<SecondStep | "none" | null>(null);
   const [asking, setAsking] = useState<Asking>(null);
   const [setup, setSetup] = useState<AppSetup | null>(null);
+  const [passkeySetup, setPasskeySetup] = useState<PasskeySetup | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,10 +54,15 @@ export function SecondStepPanel() {
   const submit = async (password: string) => {
     if (!engine) return;
     if (asking === "app") setSetup(await engine.call<AppSetup>({ op: "secondStepApp", password }));
-    else if (asking === "passkey") {
-      const made = await createPasskey(await engine.call<PasskeySetup>({ op: "secondStepPasskey", password }));
-      setCodes(await engine.call<string[] | null>({ op: "secondStepPasskeyConfirm", made }));
-    } else if (typeof asking === "object" && asking !== null) await engine.call({ op: "secondStepPasskeyRemove", password, passkey: asking.id });
+    else if (asking === "passkey") setPasskeySetup(await engine.call<PasskeySetup>({ op: "secondStepPasskey", password }));
+    else if (typeof asking === "object" && asking !== null) {
+      try {
+        await engine.call({ op: "secondStepPasskeyRemove", password, passkey: asking.id });
+      } catch (e) {
+        // Removed on another device already.
+        if (!(e instanceof EngineError && e.code === "not_found")) throw e;
+      }
+    }
     else if (asking === "codes") setCodes(await engine.call<string[]>({ op: "secondStepRecoveryCodes", password }));
     else await engine.call({ op: "secondStepOff", password });
     setAsking(null);
@@ -106,7 +112,7 @@ export function SecondStepPanel() {
       )}
       {error && <Alert severity="error">{error}</Alert>}
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-        {passkeysWork(state?.rp_id) && (
+        {canAddPasskey(state?.rp_id) && (
           <Button variant="outlined" onClick={() => setAsking("passkey")}>
             Add a passkey
           </Button>
@@ -137,8 +143,57 @@ export function SecondStepPanel() {
           }}
         />
       )}
+      {passkeySetup !== null && (
+        <PasskeyDialog
+          setup={passkeySetup}
+          onClose={() => setPasskeySetup(null)}
+          onAdded={(made) => {
+            setPasskeySetup(null);
+            setCodes(made);
+            read();
+          }}
+        />
+      )}
       {codes !== null && <CodesDialog codes={codes} onClose={() => setCodes(null)} />}
     </>
+  );
+}
+
+/** Its own step after the password: browsers want the click right before they show theirs. */
+function PasskeyDialog({ setup, onAdded, onClose }: { setup: PasskeySetup; onAdded(codes: string[] | null): void; onClose(): void }) {
+  const engine = useEngine();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const create = async () => {
+    if (!engine) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const made = await createPasskey(setup);
+      onAdded(await engine.call<string[] | null>({ op: "secondStepPasskeyConfirm", made }));
+    } catch (e) {
+      setError(passwordErrorText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth aria-labelledby="passkey-setup-title">
+      <DialogTitle id="passkey-setup-title">Create your passkey</DialogTitle>
+      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <DialogContentText>Your browser will ask where to save it.</DialogContentText>
+        {error && <Alert severity="error">{error}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>
+          Cancel
+        </Button>
+        <Button variant="contained" onClick={() => void create()} disabled={busy} autoFocus>
+          Create passkey
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 

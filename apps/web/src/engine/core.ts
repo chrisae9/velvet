@@ -646,7 +646,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "login":
         return signInOp(() => signIn.login(req.server, req.email, req.password, req));
       case "secondStepOptions":
-        return JSON.parse(await VelvetWasm.secondStepOptions(req.server ?? ownSyncUrl(self.location.origin), req.email.trim(), req.password)) as unknown;
+        return JSON.parse(await VelvetWasm.secondStepOptions(req.server === null ? ownSyncUrl(self.location.origin) : VelvetWasm.normalizeServer(req.server), req.email.trim(), req.password)) as unknown;
       case "redeemCode":
         return signInOp(() => signIn.redeemCode(req.code));
       case "signInKey":

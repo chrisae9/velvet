@@ -2,8 +2,14 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, Button, TextField, Typography } from "@mui/material";
 import type { SecondStepOptions } from "../core/generated/SecondStepOptions";
 import { EngineError, type Second } from "../engine/rpc";
+import { errorText } from "../lib/errorText";
 import { askPasskey, passkeysWork } from "../lib/passkey";
 import { useEngine } from "../state/EngineProvider";
+
+/** How old a challenge may be to be used: the server takes it for 5 minutes. */
+const CHALLENGE_MS = 4 * 60 * 1000;
+/** Until what the account can use is asked for again after a failure. */
+const RETRY_MS = 10_000;
 
 /** The password was right, and the account has two-step sign-in on. */
 export const needsCode = (e: unknown): boolean => e instanceof EngineError && e.code === "second_step_required";
@@ -32,40 +38,65 @@ export function CodeForm({ server, email, password, busy, status, error, onSubmi
   const [code, setCode] = useState("");
   // Undefined until the server said; null if it couldn't (a server from before passkeys): a code it is.
   const [options, setOptions] = useState<SecondStepOptions | null | undefined>(undefined);
-  const [fresh, setFresh] = useState(false);
+  /** When the challenge came; null: there is none to use. */
+  const [since, setSince] = useState<number | null>(null);
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
 
   const read = useCallback(async () => {
     if (!engine) return null;
-    return engine.call<SecondStepOptions>({ op: "secondStepOptions", server, email, password }).catch(() => null);
+    try {
+      return await engine.call<SecondStepOptions>({ op: "secondStepOptions", server, email, password });
+    } catch (e) {
+      if (e instanceof EngineError && (e.code === "not_found" || e.code === "http_404")) return null;
+      throw e;
+    }
   }, [engine, server, email, password]);
   // At first, and again after a try that failed: its challenge is used up.
   useEffect(() => {
     if (busy) return;
     let stale = false;
-    void read().then((o) => {
-      if (stale) return;
-      setOptions(o);
-      setFresh(true);
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () =>
+      void read().then(
+        (o) => {
+          if (stale) return;
+          setOptions(o);
+          setSince(Date.now());
+        },
+        () => {
+          if (stale) return;
+          // Codes can be entered meanwhile.
+          setOptions((o) => o ?? null);
+          timer = setTimeout(load, RETRY_MS);
+        },
+      );
+    load();
     return () => {
       stale = true;
+      clearTimeout(timer);
     };
   }, [busy, read]);
 
   const request = passkeysWork(options?.passkey?.rp_id) ? options?.passkey : null;
   // At once, from the click: Safari shows its sheet only then.
   const ask = async () => {
-    if (!request) return;
+    if (!request || since === null) return;
     setAsking(true);
     setRefused(null);
     try {
-      const passkey = await askPasskey(request);
-      setFresh(false);
+      let current = request;
+      if (Date.now() - since > CHALLENGE_MS) {
+        const now = await read();
+        setOptions(now);
+        setSince(Date.now());
+        current = now?.passkey ?? request;
+      }
+      const passkey = await askPasskey(current);
+      setSince(null);
       onSubmit({ passkey });
     } catch (e) {
-      setRefused((e as Error).message);
+      setRefused(errorText(e));
     }
     setAsking(false);
   };
@@ -86,7 +117,7 @@ export function CodeForm({ server, email, password, busy, status, error, onSubmi
         Two-step sign-in
       </Typography>
       {request && (
-        <Button variant="contained" onClick={() => void ask()} disabled={waiting || !fresh}>
+        <Button variant="contained" onClick={() => void ask()} disabled={waiting || since === null}>
           Use your passkey
         </Button>
       )}

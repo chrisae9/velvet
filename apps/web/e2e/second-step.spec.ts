@@ -113,6 +113,13 @@ test("a passkey: added, signing in with it, removed", async ({ browser, browserN
     const section = await openSection(a);
     await section.getByRole("button", { name: "Add a passkey" }).click();
     await givePassword(a, "Add a passkey", "Continue");
+    const create = a.getByRole("dialog", { name: "Create your passkey" });
+    // Refused (nobody there), then again.
+    await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: false });
+    await create.getByRole("button", { name: "Create passkey" }).click();
+    await expect(create.getByRole("alert")).toHaveText("No passkey was added. Try again.");
+    await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
+    await create.getByRole("button", { name: "Create passkey" }).click();
     const saved = a.getByRole("dialog", { name: "Save your recovery codes" });
     await expect(saved.getByRole("listitem")).toHaveCount(10);
     await saved.getByRole("button", { name: "I saved them" }).click();
@@ -121,9 +128,9 @@ test("a passkey: added, signing in with it, removed", async ({ browser, browserN
     // The same device again.
     await section.getByRole("button", { name: "Add a passkey" }).click();
     await givePassword(a, "Add a passkey", "Continue");
-    const prompt = a.getByRole("dialog", { name: "Add a passkey" });
-    await expect(prompt.getByRole("alert")).toHaveText("You already have a passkey here.");
-    await prompt.getByRole("button", { name: "Cancel" }).click();
+    await create.getByRole("button", { name: "Create passkey" }).click();
+    await expect(create.getByRole("alert")).toHaveText("You already have a passkey here.");
+    await create.getByRole("button", { name: "Cancel" }).click();
 
     // Another browser, with the passkey synced to it.
     const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
