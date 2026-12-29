@@ -1,20 +1,23 @@
 //! Two-step sign-in: after the password, `login` also wants a code from the
-//! account's authenticator app (TOTP, RFC 6238: SHA-1, six digits, 30 seconds)
-//! or one of its recovery codes. Off until someone turns it on.
+//! account's authenticator app (TOTP, RFC 6238: SHA-1, six digits, 30 seconds),
+//! one of its [`passkeys`], or one of its recovery codes. Off until someone
+//! adds an app or a passkey.
 //!
 //! It guards sign-in only. Whoever changes these settings has a signed-in
 //! device and the password, so having a device is their second step; that is
 //! also the way out for someone who lost the app and the codes. A password
 //! reset leaves it on: the mailbox alone must not be enough.
 //!
-//! - `GET second-step` → `{app, recovery_codes}`: whether it is on, and how
-//!   many recovery codes are left.
+//! - `GET second-step` → `{app, passkeys, recovery_codes, rp_id}`: whether
+//!   there is an app, the passkeys (`{id, name, created_ms}`), how many recovery
+//!   codes are left, and the host passkeys can be added on (`null`: none).
 //! - `POST second-step/app {password}` → `{secret, uri}`: a new secret, which
 //!   counts once `POST second-step/app/confirm {code}` proves that an app has
 //!   it. Until then a secret that is on stays in use. The first time, the
 //!   answer has the recovery codes.
 //! - `POST second-step/recovery-codes {password}` → new recovery codes.
-//! - `POST second-step/off {password}` → `204`.
+//! - `POST second-step/off {password}` → `204`: forgets the app, the passkeys
+//!   and the recovery codes.
 //!
 //! The database has the app's secret as it is, since the server computes the
 //! codes from it. Recovery codes are stored as hashes.
@@ -36,8 +39,10 @@ use super::api::{
     read_json,
 };
 use super::db::{Account, Db, Result as DbResult};
+use super::passkeys::{self, Answer};
 use super::secret::hash_token;
-use crate::{AppState, mail};
+use crate::AppState;
+use crate::mail::{self, SecondStep};
 
 /// How long a code lasts, in seconds.
 const STEP_SECS: i64 = 30;
@@ -114,7 +119,7 @@ fn typed(code: &str) -> Typed {
 }
 
 /// Fresh recovery codes as people see them (`abcde-fghij`, 50 random bits).
-fn new_recovery_codes() -> Vec<String> {
+pub(super) fn new_recovery_codes() -> Vec<String> {
     let one = || {
         let mut code = base32(&random::<7>()).to_ascii_lowercase();
         code.truncate(10);
@@ -147,7 +152,16 @@ fn otpauth_uri(email: &str, secret: &str) -> String {
 
 // The database.
 
-fn set_recovery_codes(tx: &Transaction<'_>, account: i64, codes: &[String]) -> DbResult<()> {
+/// Whether two-step sign-in is on: there is an app or a passkey.
+pub(super) const IS_ON: &str = "SELECT
+    EXISTS (SELECT 1 FROM second_step WHERE account_id = ?1 AND secret IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM passkeys WHERE account_id = ?1)";
+
+pub(super) fn set_recovery_codes(
+    tx: &Transaction<'_>,
+    account: i64,
+    codes: &[String],
+) -> DbResult<()> {
     tx.execute(
         "DELETE FROM recovery_codes WHERE account_id = ?1",
         [account],
@@ -164,7 +178,7 @@ fn set_recovery_codes(tx: &Transaction<'_>, account: i64, codes: &[String]) -> D
 const LEFT: &str = "SELECT COUNT(*) FROM recovery_codes WHERE account_id = ?1";
 
 impl Db {
-    /// The app's secret, if two-step sign-in is on.
+    /// The app's secret, if there is one.
     async fn app_secret(&self, account: i64) -> DbResult<Option<Vec<u8>>> {
         self.run(move |conn| {
             Ok(conn
@@ -180,6 +194,11 @@ impl Db {
     }
 
     pub(crate) async fn has_second_step(&self, account: i64) -> DbResult<bool> {
+        self.run(move |conn| Ok(conn.query_row(IS_ON, [account], |r| r.get(0))?))
+            .await
+    }
+
+    pub(super) async fn has_app(&self, account: i64) -> DbResult<bool> {
         Ok(self.app_secret(account).await?.is_some())
     }
 
@@ -257,7 +276,8 @@ impl Db {
     ) -> DbResult<Confirmed> {
         self.run(move |conn| {
             let tx = conn.transaction()?;
-            let was_on: Option<bool> = tx
+            let was_on: bool = tx.query_row(IS_ON, [account], |r| r.get(0))?;
+            let had_app: Option<bool> = tx
                 .query_row(
                     "SELECT secret IS NOT NULL FROM second_step
                      WHERE account_id = ?1 AND pending_secret = ?2",
@@ -265,7 +285,7 @@ impl Db {
                     |r| r.get(0),
                 )
                 .optional()?;
-            let Some(was_on) = was_on else {
+            let Some(had_app) = had_app else {
                 return Ok(Confirmed::Gone);
             };
             tx.execute(
@@ -278,10 +298,10 @@ impl Db {
                 set_recovery_codes(&tx, account, &codes)?;
             }
             tx.commit()?;
-            Ok(if was_on {
-                Confirmed::Replaced
-            } else {
-                Confirmed::On(codes)
+            Ok(match (had_app, was_on) {
+                (true, _) => Confirmed::Replaced,
+                (false, true) => Confirmed::Added,
+                (false, false) => Confirmed::On(codes),
             })
         })
         .await
@@ -291,12 +311,7 @@ impl Db {
     async fn replace_recovery_codes(&self, account: i64, codes: Vec<String>) -> DbResult<bool> {
         self.run(move |conn| {
             let tx = conn.transaction()?;
-            let on: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM second_step
-                     WHERE account_id = ?1 AND secret IS NOT NULL)",
-                [account],
-                |r| r.get(0),
-            )?;
+            let on: bool = tx.query_row(IS_ON, [account], |r| r.get(0))?;
             if on {
                 set_recovery_codes(&tx, account, &codes)?;
                 tx.commit()?;
@@ -306,23 +321,20 @@ impl Db {
         .await
     }
 
-    /// Forgets the secret and the recovery codes: `false` if it was off.
+    /// Forgets the app, the passkeys and the recovery codes: `false` if it was
+    /// off.
     pub(crate) async fn remove_second_step(&self, account: i64) -> DbResult<bool> {
         self.run(move |conn| {
             let tx = conn.transaction()?;
-            let on = tx
-                .query_row(
-                    "DELETE FROM second_step WHERE account_id = ?1 RETURNING secret IS NOT NULL",
+            let on = tx.query_row(IS_ON, [account], |r| r.get(0))?;
+            for table in ["second_step", "passkeys", "recovery_codes"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE account_id = ?1"),
                     [account],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            tx.execute(
-                "DELETE FROM recovery_codes WHERE account_id = ?1",
-                [account],
-            )?;
+                )?;
+            }
             tx.commit()?;
-            Ok(on == Some(true))
+            Ok(on)
         })
         .await
     }
@@ -331,7 +343,9 @@ impl Db {
 enum Confirmed {
     /// Turned on, with these recovery codes.
     On(Vec<String>),
-    /// It was on: another app now, the recovery codes as before.
+    /// It was on with a passkey: an app too now. The recovery codes stay.
+    Added,
+    /// Another app now. The recovery codes stay.
     Replaced,
     /// The secret is no longer the proposed one.
     Gone,
@@ -344,15 +358,23 @@ fn wrong_code() -> ApiError {
 }
 
 /// The second step of signing in to `account`, its password already right.
-/// Without a `code`, `401 second_step_required`, unless it is off.
+/// Without a `code` or a `passkey`, `401 second_step_required`, unless it is off.
 pub(super) async fn check(
     state: &AppState,
     account: &Account,
     code: Option<&str>,
+    passkey: Option<&Answer>,
 ) -> Result<(), ApiError> {
-    let Some(secret) = state.db.app_secret(account.id).await? else {
+    if !state.db.has_second_step(account.id).await? {
         return Ok(());
-    };
+    }
+    if let Some(answer) = passkey {
+        if passkeys::check(state, account.id, answer).await? {
+            return Ok(());
+        }
+        alert(state, account);
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_passkey"));
+    }
     let Some(code) = code.filter(|c| !c.trim().is_empty()) else {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -369,7 +391,8 @@ pub(super) async fn check(
                     "too_many_codes",
                 ));
             }
-            if let Some(step) = step_of(&secret, code, state.now_ms())
+            if let Some(secret) = state.db.app_secret(account.id).await?
+                && let Some(step) = step_of(&secret, code, state.now_ms())
                 && state.db.use_step(account.id, secret, step).await?
             {
                 state.limiter.uncount(&key);
@@ -388,7 +411,13 @@ pub(super) async fn check(
             }
         }
     }
-    // Whoever this is knows the password.
+    alert(state, account);
+    Err(wrong_code())
+}
+
+/// After a wrong second step: whoever this is knows the password, so the owner
+/// hears of it when it goes on.
+fn alert(state: &AppState, account: &Account) {
     let id = account.id;
     if !state
         .limiter
@@ -398,7 +427,6 @@ pub(super) async fn check(
         let (subject, body) = mail::wrong_codes();
         state.send_mail(account.email.clone(), subject, body);
     }
-    Err(wrong_code())
 }
 
 // Settings.
@@ -413,7 +441,7 @@ struct CodeOnly {
     code: String,
 }
 
-async fn with_password(state: &AppState, req: Request) -> Result<Caller, ApiError> {
+pub(super) async fn with_password(state: &AppState, req: Request) -> Result<Caller, ApiError> {
     let (parts, body): (Parts, _) = req.into_parts();
     let caller = device_caller(state, &parts.headers).await?;
     let body: PasswordOnly = read_json(body).await?;
@@ -426,7 +454,9 @@ pub(super) async fn status(State(state): State<Arc<AppState>>, headers: HeaderMa
     json(
         StatusCode::OK,
         json!({
-            "app": state.db.has_second_step(account).await?,
+            "app": state.db.has_app(account).await?,
+            "passkeys": passkeys::list(&state, account).await?,
+            "rp_id": passkeys::site(&state.cfg).map(|s| s.rp_id),
             "recovery_codes": state.db.recovery_codes_left(account).await?,
         }),
     )
@@ -462,16 +492,17 @@ pub(super) async fn confirm(State(state): State<Arc<AppState>>, req: Request) ->
     };
     let step = step.ok_or_else(wrong_code)?;
     let codes = new_recovery_codes();
-    let codes = match state
+    let (codes, change) = match state
         .db
         .confirm_secret(account.id, secret, step, codes)
         .await?
     {
         Confirmed::Gone => return Err(expired()),
-        Confirmed::Replaced => None,
-        Confirmed::On(codes) => Some(codes),
+        Confirmed::Replaced => (None, SecondStep::AppReplaced),
+        Confirmed::Added => (None, SecondStep::AppAdded),
+        Confirmed::On(codes) => (Some(codes), SecondStep::On),
     };
-    let (subject, body) = mail::second_step_on(codes.is_none());
+    let (subject, body) = mail::second_step_changed(change);
     state.send_mail(account.email, subject, body);
     json(StatusCode::OK, json!({ "recovery_codes": codes }))
 }

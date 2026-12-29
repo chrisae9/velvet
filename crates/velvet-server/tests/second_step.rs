@@ -1,4 +1,4 @@
-//! Two-step sign-in: turning it on and off, signing in with it, and what it
+//! Two-step sign-in: authenticator apps, passkeys and recovery codes; turning it on and off, signing in with it, and what it
 //! must not give away.
 
 mod common;
@@ -7,13 +7,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{TestServer, now_ms};
+use ring::digest::{SHA256, digest};
 use ring::hmac;
+use ring::rand::SystemRandom;
+use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::{Value, json};
 use velvet_server::mail::MemoryMailer;
 use velvet_server::{Clock, DB_FILE, ManualClock, VelvetServer};
 
 const EMAIL: &str = "ana@example.com";
 const PASSWORD: &str = "correct horse";
+const ORIGIN: &str = "https://tasks.example.com";
+const HOST: &str = "tasks.example.com";
 const STEP: Duration = Duration::from_secs(30);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -33,6 +38,7 @@ async fn setup() -> Setup {
     let server = TestServer::start_with(
         |cfg| {
             cfg.signup = velvet_server::SignupMode::Open;
+            cfg.web_url = ORIGIN.into();
             cfg.smtp_url = Some("smtp://localhost:2525".into());
             cfg.smtp_from = Some("Velvet <velvet@example.com>".into());
             cfg.limits.rate_login_per_min = 1000;
@@ -166,6 +172,11 @@ impl Setup {
     }
 }
 
+/// What `GET second-step` answers without passkeys.
+fn shown(app: bool, recovery_codes: u32) -> Value {
+    json!({ "app": app, "passkeys": [], "recovery_codes": recovery_codes, "rp_id": HOST })
+}
+
 fn unbase32(s: &str) -> Vec<u8> {
     let (mut out, mut bits, mut n) = (Vec::new(), 0u32, 0u32);
     for c in s.bytes() {
@@ -200,10 +211,7 @@ fn ok() -> (u16, String) {
 #[tokio::test]
 async fn it_is_off_until_a_code_proves_that_an_app_has_the_secret() {
     let s = setup().await;
-    assert_eq!(
-        s.status().await,
-        json!({ "app": false, "recovery_codes": 0 })
-    );
+    assert_eq!(s.status().await, shown(false, 0));
     let (status, body) = s
         .device("second-step/app", json!({ "password": "wrong horse" }))
         .await;
@@ -221,10 +229,7 @@ async fn it_is_off_until_a_code_proves_that_an_app_has_the_secret() {
     let (status, body) = s.confirm(&s.code(&secret)).await;
     assert_eq!(status, 200);
     recovery(&body);
-    assert_eq!(
-        s.status().await,
-        json!({ "app": true, "recovery_codes": 10 })
-    );
+    assert_eq!(s.status().await, shown(true, 10));
     let me = s.call("GET", "me", Some(&s.token), Value::Null).await.1;
     assert_eq!(me["second_step"], true);
     assert_eq!(
@@ -409,10 +414,7 @@ async fn a_signed_in_device_and_the_password_turn_it_off() {
             .await;
         assert_eq!(status, 204);
     }
-    assert_eq!(
-        s.status().await,
-        json!({ "app": false, "recovery_codes": 0 })
-    );
+    assert_eq!(s.status().await, shown(false, 0));
     assert_eq!(s.login(PASSWORD, None).await, ok());
     let (status, body) = s
         .device(
@@ -445,6 +447,9 @@ async fn agent_tokens_cant_touch_it() {
         ("POST", "second-step/app/confirm"),
         ("POST", "second-step/recovery-codes"),
         ("POST", "second-step/off"),
+        ("POST", "second-step/passkeys"),
+        ("POST", "second-step/passkeys/confirm"),
+        ("POST", "second-step/passkeys/remove"),
     ] {
         let body = json!({ "password": PASSWORD, "code": "123456" });
         let (status, body) = s.call(method, path, token, body.clone()).await;
@@ -486,5 +491,348 @@ async fn the_operator_can_turn_it_off() {
     assert_eq!(
         run().await.unwrap(),
         format!("Two-step sign-in is already off for {email}.\n")
+    );
+}
+
+// Passkeys.
+
+fn b64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..=c.len() {
+            out.push(char::from(A[(n >> (18 - 6 * i) & 63) as usize]));
+        }
+    }
+    out
+}
+
+/// A passkey in software, with what it says about where it was used.
+struct Key {
+    pair: EcdsaKeyPair,
+    id: Vec<u8>,
+    host: &'static str,
+    origin: &'static str,
+    flags: u8,
+}
+
+impl Key {
+    fn new(id: u8) -> Key {
+        let (alg, rng) = (&ECDSA_P256_SHA256_ASN1_SIGNING, SystemRandom::new());
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+        Key {
+            pair: EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng).unwrap(),
+            id: vec![id; 16],
+            host: HOST,
+            origin: ORIGIN,
+            flags: 1,
+        }
+    }
+
+    fn data(&self, flags: u8) -> Vec<u8> {
+        let mut data = digest(&SHA256, self.host.as_bytes()).as_ref().to_vec();
+        data.push(flags);
+        data.extend([0; 4]);
+        data
+    }
+
+    fn client_data(&self, kind: &str, challenge: &str) -> Vec<u8> {
+        json!({ "type": kind, "challenge": challenge, "origin": self.origin, "crossOrigin": false })
+            .to_string()
+            .into_bytes()
+    }
+
+    fn created(&self, challenge: &str) -> Value {
+        let mut data = self.data(self.flags | 0x40);
+        data.extend([0; 16]);
+        data.extend((self.id.len() as u16).to_be_bytes());
+        data.extend(&self.id);
+        let mut spki = vec![
+            0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06,
+            0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+        ];
+        spki.extend(self.pair.public_key().as_ref());
+        json!({
+            "name": "Laptop",
+            "id": b64(&self.id),
+            "client_data": b64(&self.client_data("webauthn.create", challenge)),
+            "authenticator_data": b64(&data),
+            "public_key": b64(&spki),
+        })
+    }
+
+    fn answer(&self, challenge: &str) -> Value {
+        let data = self.data(self.flags);
+        let client_data = self.client_data("webauthn.get", challenge);
+        let mut message = data.clone();
+        message.extend(digest(&SHA256, &client_data).as_ref());
+        let sig = self.pair.sign(&SystemRandom::new(), &message).unwrap();
+        json!({
+            "id": b64(&self.id),
+            "client_data": b64(&client_data),
+            "authenticator_data": b64(&data),
+            "signature": b64(sig.as_ref()),
+        })
+    }
+}
+
+impl Setup {
+    async fn add_challenge(&self) -> String {
+        let (status, body) = self
+            .device("second-step/passkeys", json!({ "password": PASSWORD }))
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["rp_id"], HOST);
+        body["challenge"].as_str().unwrap().to_string()
+    }
+
+    async fn add(&self, body: Value) -> (u16, Value) {
+        self.device("second-step/passkeys/confirm", body).await
+    }
+
+    /// Adds `key`; the recovery codes, if it turned two-step sign-in on.
+    async fn add_key(&self, key: &Key) -> Value {
+        let challenge = self.add_challenge().await;
+        let (status, body) = self.add(key.created(&challenge)).await;
+        assert_eq!(status, 200, "{body}");
+        body
+    }
+
+    async fn options(&self, password: &str) -> (u16, Value) {
+        let body = json!({ "email": EMAIL, "password": password });
+        self.call("POST", "login/second-step", None, body).await
+    }
+
+    async fn sign_in_challenge(&self) -> String {
+        let (status, body) = self.options(PASSWORD).await;
+        assert_eq!(status, 200, "{body}");
+        body["passkey"]["challenge"].as_str().unwrap().to_string()
+    }
+
+    async fn login_with(&self, password: &str, passkey: Value) -> (u16, String) {
+        let body = json!({ "email": EMAIL, "password": password, "device_name": "laptop", "passkey": passkey });
+        let (status, body) = self.call("POST", "login", None, body).await;
+        assert_eq!(status == 200, body["token"].is_string());
+        (status, body["error"].as_str().unwrap_or("").to_string())
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_signs_in_after_the_password() {
+    let s = setup().await;
+    let key = Key::new(7);
+    let codes = recovery(&s.add_key(&key).await);
+    let now = s.status().await;
+    assert_eq!(
+        (&now["app"], &now["recovery_codes"]),
+        (&json!(false), &json!(10))
+    );
+    assert_eq!(now["passkeys"][0]["id"], b64(&key.id));
+    assert_eq!(now["passkeys"][0]["name"], "Laptop");
+    assert_eq!(
+        s.subjects(2).await[1],
+        "Two-step sign-in changed for Velvet"
+    );
+    let me = s.call("GET", "me", Some(&s.token), Value::Null).await.1;
+    assert_eq!(me["second_step"], true);
+
+    assert_eq!(
+        s.login(PASSWORD, None).await,
+        refused("second_step_required")
+    );
+    let (_, options) = s.options(PASSWORD).await;
+    assert_eq!(options["app"], false);
+    assert_eq!(options["passkey"]["rp_id"], HOST);
+    assert_eq!(options["passkey"]["credentials"], json!([b64(&key.id)]));
+    let answer = key.answer(options["passkey"]["challenge"].as_str().unwrap());
+    // With the wrong password it says nothing, and isn't used up.
+    assert_eq!(
+        s.login_with("wrong horse", answer.clone()).await,
+        refused("wrong_credentials")
+    );
+    assert_eq!(s.login_with(PASSWORD, answer.clone()).await, ok());
+    assert_eq!(
+        s.login_with(PASSWORD, answer).await,
+        refused("wrong_passkey")
+    );
+    // No app: its codes are no good, the recovery codes are.
+    assert_eq!(
+        s.login(PASSWORD, Some("123456")).await,
+        refused("wrong_code")
+    );
+    assert_eq!(s.login(PASSWORD, Some(&codes[0])).await, ok());
+}
+
+#[tokio::test]
+async fn an_answer_counts_only_from_the_right_key_place_and_time() {
+    let s = setup().await;
+    let mut key = Key::new(7);
+    s.add_key(&key).await;
+    let bad = refused("wrong_passkey");
+
+    // Another key under this one's id, and one the account doesn't have.
+    let c = s.sign_in_challenge().await;
+    assert_eq!(s.login_with(PASSWORD, Key::new(7).answer(&c)).await, bad);
+    let c = s.sign_in_challenge().await;
+    assert_eq!(s.login_with(PASSWORD, Key::new(8).answer(&c)).await, bad);
+    // Another site, by either of the two names it has; nobody there.
+    key.origin = "https://tasks.example.com.evil.example";
+    let c = s.sign_in_challenge().await;
+    assert_eq!(s.login_with(PASSWORD, key.answer(&c)).await, bad);
+    (key.origin, key.host) = (ORIGIN, "example.com");
+    let c = s.sign_in_challenge().await;
+    assert_eq!(s.login_with(PASSWORD, key.answer(&c)).await, bad);
+    (key.host, key.flags) = (HOST, 0);
+    let c = s.sign_in_challenge().await;
+    assert_eq!(s.login_with(PASSWORD, key.answer(&c)).await, bad);
+    key.flags = 1;
+    // A challenge for adding one, a made-up one, a changed answer, a late one.
+    let c = s.add_challenge().await;
+    assert_eq!(s.login_with(PASSWORD, key.answer(&c)).await, bad);
+    assert_eq!(s.login_with(PASSWORD, key.answer("AAAA")).await, bad);
+    let c = s.sign_in_challenge().await;
+    let mut changed = key.answer(&c);
+    changed["authenticator_data"] = json!(b64(&key.data(5)));
+    assert_eq!(s.login_with(PASSWORD, changed).await, bad);
+    let c = s.sign_in_challenge().await;
+    s.clock.advance(Duration::from_secs(5 * 60));
+    assert_eq!(s.login_with(PASSWORD, key.answer(&c)).await, bad);
+
+    let c = s.sign_in_challenge().await;
+    assert_eq!(s.login_with(PASSWORD, key.answer(&c)).await, ok());
+    let subjects = s.subjects(3).await;
+    assert_eq!(subjects[2], "Someone may have your Velvet password");
+}
+
+#[tokio::test]
+async fn a_new_passkey_is_checked() {
+    let s = setup().await;
+    let (status, body) = s
+        .device("second-step/passkeys", json!({ "password": "wrong horse" }))
+        .await;
+    assert_eq!((status, &body["error"]), (401, &json!("wrong_password")));
+    let mut key = Key::new(7);
+    let c = s.add_challenge().await;
+    let good = key.created(&c);
+    for (field, value) in [
+        ("id", json!(b64(&[9; 16]))),
+        ("public_key", json!(b64(b"not a key"))),
+        ("authenticator_data", json!(b64(&key.data(1)))),
+        (
+            "client_data",
+            json!(b64(&key.client_data("webauthn.get", &c))),
+        ),
+    ] {
+        let mut body = good.clone();
+        body[field] = value;
+        let (status, body) = s.add(body).await;
+        assert_eq!(
+            (status, &body["error"]),
+            (400, &json!("passkey_refused")),
+            "{field}"
+        );
+    }
+    key.origin = "https://evil.example";
+    assert_eq!(s.add(key.created(&c)).await.1["error"], "passkey_refused");
+    assert_eq!(s.status().await, status_off());
+    assert_eq!(s.add(good.clone()).await.0, 200);
+    // Once only, and not the same one again.
+    assert_eq!(s.add(good).await.1["error"], "setup_expired");
+    key.origin = ORIGIN;
+    let c = s.add_challenge().await;
+    assert_eq!(s.add(key.created(&c)).await.1["error"], "passkey_refused");
+}
+
+fn status_off() -> Value {
+    shown(false, 0)
+}
+
+#[tokio::test]
+async fn apps_and_passkeys_share_the_recovery_codes_and_the_last_to_go_turns_it_off() {
+    let s = setup().await;
+    let (_, codes) = s.turn_on().await;
+    let (one, two) = (Key::new(1), Key::new(2));
+    assert_eq!(s.add_key(&one).await["recovery_codes"], Value::Null);
+    assert_eq!(s.add_key(&two).await["recovery_codes"], Value::Null);
+    assert_eq!(s.login(PASSWORD, Some(&codes[0])).await, ok());
+    let (_, options) = s.options(PASSWORD).await;
+    assert_eq!(options["app"], true);
+    assert_eq!(
+        options["passkey"]["credentials"].as_array().unwrap().len(),
+        2
+    );
+
+    let remove = |key: &Key, password: &str| json!({ "password": password, "id": b64(&key.id) });
+    let path = "second-step/passkeys/remove";
+    assert_eq!(s.device(path, remove(&one, "wrong horse")).await.0, 401);
+    let c = s.sign_in_challenge().await;
+    assert_eq!(s.device(path, remove(&one, PASSWORD)).await.0, 204);
+    assert_eq!(s.device(path, remove(&one, PASSWORD)).await.0, 404);
+    assert_eq!(
+        s.login_with(PASSWORD, one.answer(&c)).await,
+        refused("wrong_passkey")
+    );
+    // Off forgets all of it.
+    assert_eq!(
+        s.device("second-step/off", json!({ "password": PASSWORD }))
+            .await
+            .0,
+        204
+    );
+    assert_eq!(s.status().await, status_off());
+    assert_eq!(s.login(PASSWORD, None).await, ok());
+
+    // With passkeys alone, an app is one more; the last passkey turns it off.
+    recovery(&s.add_key(&two).await);
+    assert_eq!(s.device(path, remove(&two, PASSWORD)).await.0, 204);
+    assert_eq!(s.status().await, status_off());
+    recovery(&s.add_key(&two).await);
+    let secret = s.propose().await;
+    assert_eq!(
+        s.confirm(&s.code(&secret)).await.1,
+        json!({ "recovery_codes": null })
+    );
+    assert_eq!(s.device(path, remove(&two, PASSWORD)).await.0, 204);
+    let now = s.status().await;
+    assert_eq!(
+        (&now["app"], &now["recovery_codes"]),
+        (&json!(true), &json!(10))
+    );
+}
+
+#[tokio::test]
+async fn the_options_need_the_password() {
+    let s = setup().await;
+    s.add_key(&Key::new(7)).await;
+    let (status, body) = s.options("wrong horse").await;
+    assert_eq!((status, &body["error"]), (401, &json!("wrong_credentials")));
+    let body = json!({ "email": "nobody@example.com", "password": PASSWORD });
+    let (status, body) = s.call("POST", "login/second-step", None, body).await;
+    assert_eq!((status, &body["error"]), (401, &json!("wrong_credentials")));
+    // Another account's challenge is no good here.
+    let body = json!({ "email": "bo@example.com", "password": PASSWORD, "device_name": "x" });
+    let bo = s.call("POST", "signup", None, body).await.1["token"].clone();
+    let account = s
+        .server
+        .db
+        .account_by_email("bo@example.com")
+        .await
+        .unwrap();
+    s.server
+        .db
+        .set_verified(account.unwrap().id, true)
+        .await
+        .unwrap();
+    let body = json!({ "password": PASSWORD });
+    let path = "second-step/passkeys";
+    let theirs = s.call("POST", path, bo.as_str(), body).await.1;
+    let c = theirs["challenge"].as_str().unwrap();
+    assert_eq!(
+        s.add(Key::new(9).created(c)).await.1["error"],
+        "setup_expired"
     );
 }

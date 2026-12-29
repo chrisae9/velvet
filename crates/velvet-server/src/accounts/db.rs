@@ -22,12 +22,12 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email, normalize_new_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// The oldest schema this build can bring up to date.
 const OLDEST_VERSION: i64 = 5;
 
-/// Schema version 5; [`BILLING_SCHEMA`] makes it 6, [`SECOND_STEP_SCHEMA`] 7. `accounts.uid` is a random UUID that stays the same across
+/// Schema version 5; [`BILLING_SCHEMA`] makes it 6, [`SECOND_STEP_SCHEMA`] 7, [`PASSKEY_SCHEMA`] 8. `accounts.uid` is a random UUID that stays the same across
 /// key rotations (unlike `client_id`). A registration belongs to a session and
 /// goes with it. `pending_purges` lists client ids whose rows still have to be
 /// deleted. `server_keys` holds the server's VAPID signing key.
@@ -177,6 +177,18 @@ const SECOND_STEP_SCHEMA: &str = "
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
         code_hash  TEXT NOT NULL,
         PRIMARY KEY (account_id, code_hash)
+    );
+";
+
+/// Schema version 8.
+const PASSKEY_SCHEMA: &str = "
+    CREATE TABLE passkeys (
+        account_id    INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        credential_id BLOB NOT NULL,
+        name          TEXT NOT NULL,
+        public_key    BLOB NOT NULL,
+        created_ms    INTEGER NOT NULL,
+        PRIMARY KEY (account_id, credential_id)
     );
 ";
 
@@ -644,8 +656,11 @@ impl Db {
         if version < 6 {
             tx.execute_batch(BILLING_SCHEMA)?;
         }
-        if version < SCHEMA_VERSION {
+        if version < 7 {
             tx.execute_batch(SECOND_STEP_SCHEMA)?;
+        }
+        if version < SCHEMA_VERSION {
+            tx.execute_batch(PASSKEY_SCHEMA)?;
             tx.execute(
                 "INSERT INTO schema_version (version) VALUES (?1)",
                 [SCHEMA_VERSION],

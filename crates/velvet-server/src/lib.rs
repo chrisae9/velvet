@@ -197,6 +197,8 @@ pub(crate) struct AppState {
     pub(crate) sync_writes: locks::ClientLocks,
     /// The account API's rate limits.
     pub(crate) limiter: ratelimit::RateLimiter,
+    /// The passkey challenges that wait for an answer.
+    pub(crate) passkey_challenges: accounts::passkeys::Challenges,
     /// Verified against when signing in to an unknown address
     /// (`accounts::secret::dummy_hash`).
     pub(crate) dummy_hash: String,
@@ -355,6 +357,7 @@ impl VelvetServer {
                 billing,
                 dummy_hash,
                 limiter: ratelimit::RateLimiter::new(),
+                passkey_challenges: Default::default(),
                 sync_writes: locks::ClientLocks::default(),
                 db,
                 store,

@@ -151,7 +151,7 @@ device, or a new `rotate/begin`, clears what it left.
 | ---------------------- | ----------------- | ---- |
 | `GET info`             | none              | `{signup, smtp, email_confirmation, version, push, vapid_public_key}`. `push` is always `true` on 0.7; a client that doesn't see it neither registers nor opens the stream. `vapid_public_key` is the server's VAPID public key (base64url, uncompressed P-256 point), which a device hands its push distributor. |
 | `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`, `400 email_invalid` (also for an address over 254 bytes). An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
-| `POST login`           | none              | `{email, password, device_name, code?}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. With two-step sign-in on, and only after the right password: `401 second_step_required` without a `code` (the app's or a recovery code), `401 wrong_code`, and `429 too_many_codes` after 20 wrong app codes in a day (recovery codes still work). |
+| `POST login`           | none              | `{email, password, device_name, code?, passkey?}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. With two-step sign-in on, and only after the right password: `401 second_step_required` without a `code` (the app's or a recovery code) or a `passkey` (`{id, client_data, authenticator_data, signature}`, base64url), `401 wrong_code`, `401 wrong_passkey`, and `429 too_many_codes` after 20 wrong app codes in a day (recovery codes still work). |
 | `POST logout`          | session           | Revokes the calling session: `204`. Its live connections are told to sync, then closed (no push: the caller asked for it). |
 | `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, second_step}`. `key_format` is always `2`. |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
@@ -159,11 +159,15 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. `400 name_invalid`. |
 | `POST password`        | device + password | `{password, new_password, revoke?}` (session ids) → `204`: sets the password and revokes those sessions, all or nothing. |
 | `POST password/check`  | device + password | `{password}` → `204`: checks the password, nothing else. |
-| `GET second-step`      | device            | Two-step sign-in: `{app, recovery_codes}`, whether it is on and how many recovery codes are left. |
+| `POST login/second-step` | none            | `{email, password}` → `{app, passkey}`: what the account can sign in with after the password; `passkey` is `{challenge, rp_id, credentials}` or `null`. A challenge works once, within 5 minutes. |
+| `GET second-step`      | device            | Two-step sign-in: `{app, passkeys, recovery_codes, rp_id}`: whether there is an authenticator app, the passkeys (`{id, name, created_ms}`), how many recovery codes are left, and the host passkeys can be made for (`null`: none). |
 | `POST second-step/app` | device + password | `{password}` → `{secret, uri}`: a new secret for an authenticator app (`uri` for its QR code). It counts once confirmed, within 15 minutes. |
 | `POST second-step/app/confirm` | device    | `{code}` → `{recovery_codes}`: turns it on, with ten recovery codes, or moves it to another app (`null`: the codes stay). `401 wrong_code`, `409 setup_expired`. |
 | `POST second-step/recovery-codes` | device + password | `{password}` → `{recovery_codes}`: ten new ones; the old stop working. `409 second_step_off`. |
-| `POST second-step/off` | device + password | `{password}` → `204`: turns it off. |
+| `POST second-step/passkeys` | device + password | `{password}` → `{challenge, rp_id, algorithms, user_id, user_name, exclude}`, for the browser to make a passkey. `409 passkeys_unavailable` unless `WEB_URL` is `https://` with a host name (or `localhost`). |
+| `POST second-step/passkeys/confirm` | device | `{name, id, client_data, authenticator_data, public_key}` → `{recovery_codes}` (`null` when it was on). `400 passkey_refused`, `409 setup_expired`. |
+| `POST second-step/passkeys/remove` | device + password | `{password, id}` → `204`. Removing the last one, without an authenticator app, turns it off. |
+| `POST second-step/off` | device + password | `{password}` → `204`: turns it off, forgetting the app, the passkeys and the recovery codes. |
 | `POST verify`          | none              | `{token}` from a verification link → `204`. `400 token_invalid`. |
 | `POST verify/resend`   | session           | A new verification link if the address is still unconfirmed: `202`. |
 | `POST reset/request`   | none              | `{email}` → `202`, whether or not the address has an account; with SMTP, a confirmed address gets a reset link. `429 rate_limited` past `RATE_LOGIN_IP_PER_MIN` requests from one IP. |

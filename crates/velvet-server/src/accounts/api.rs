@@ -43,7 +43,7 @@ use super::secret::{
     MAX_EMAIL_BYTES, check_name, check_password_rules, hash_password, normalize_email,
     normalize_new_email, verify_password,
 };
-use super::{pairing, rotation, second_step};
+use super::{pairing, passkeys, rotation, second_step};
 use crate::billing;
 use crate::config::SignupMode;
 use crate::gate::json_response;
@@ -94,6 +94,10 @@ pub(crate) fn router(billing: bool) -> Router<Arc<AppState>> {
             post(second_step::recovery_codes),
         )
         .route("/second-step/off", post(second_step::off))
+        .route("/second-step/passkeys", post(passkeys::add))
+        .route("/second-step/passkeys/confirm", post(passkeys::confirm))
+        .route("/second-step/passkeys/remove", post(passkeys::remove))
+        .route("/login/second-step", post(login_options))
         .route("/verify", post(verify_email))
         .route("/verify/resend", post(resend))
         .route("/reset/request", post(reset_request))
@@ -146,8 +150,11 @@ fn message(code: &str) -> &'static str {
         "device_required" => "This needs a signed-in device, not a token.",
         "wrong_password" => "The password is wrong.",
         "wrong_credentials" => "The email address or password is wrong.",
-        "second_step_required" => "Enter the code from your authenticator app.",
+        "second_step_required" => "This account has two-step sign-in on.",
         "wrong_code" => "That code isn't right.",
+        "wrong_passkey" => "That passkey didn't work.",
+        "passkey_refused" => "That passkey couldn't be added.",
+        "passkeys_unavailable" => "This server's address doesn't allow passkeys.",
         "too_many_codes" => "Too many wrong codes. Use a recovery code, or try again tomorrow.",
         "setup_expired" => "This setup has expired. Start again.",
         "second_step_off" => "Two-step sign-in is off.",
@@ -639,33 +646,41 @@ struct LoginBody {
     /// The second step ([`second_step`]): the app's code or a recovery code.
     #[serde(default)]
     code: Option<String>,
+    /// Or a passkey's answer ([`passkeys`]).
+    #[serde(default)]
+    passkey: Option<passkeys::Answer>,
 }
 
-async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
-    let (parts, body) = req.into_parts();
+/// The account `email` and `password` are right for, and the key its tries
+/// count under.
+async fn account_for(
+    state: &AppState,
+    parts: &Parts,
+    email: &str,
+    password: String,
+) -> Result<(Account, String), ApiError> {
     let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
-    let body: LoginBody = read_json(body).await?;
-    let device_name = check_name(&body.device_name)?;
+    let typed = email;
     let limits = &state.cfg.limits;
     // The limiter keeps its keys, so text of any length must not become one.
-    let email = normalize_email(&body.email)
+    let email = normalize_email(typed)
         .ok()
         .filter(|email| email.len() <= MAX_EMAIL_BYTES)
         .unwrap_or_else(|| "invalid".to_string());
     limit(
-        &state,
+        state,
         &format!("login-ip:{ip}"),
         limits.rate_login_ip_per_min,
         MINUTE,
     )?;
     let key = format!("login:{ip}:{email}");
-    limit(&state, &key, limits.rate_login_per_min, MINUTE)?;
-    let account = state.db.account_by_email(&body.email).await?;
+    limit(state, &key, limits.rate_login_per_min, MINUTE)?;
+    let account = state.db.account_by_email(typed).await?;
     // No account: verify against the dummy all the same.
     let phc = account
         .as_ref()
         .map_or_else(|| state.dummy_hash.clone(), |a| a.password_hash.clone());
-    let matched = verify(&state, body.password, phc).await?;
+    let matched = verify(state, password, phc).await?;
     // An unconfirmed account answers as a wrong password.
     let Some(account) = account.filter(|a| matched && !state.unconfirmed(a)) else {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_credentials"));
@@ -673,8 +688,39 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     if account.disabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
     }
+    Ok((account, key))
+}
+
+#[derive(Deserialize)]
+struct LoginOptionsBody {
+    email: String,
+    password: String,
+}
+
+/// `POST login/second-step`: once `login` answered `second_step_required`,
+/// what the account can use.
+async fn login_options(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let (parts, body) = req.into_parts();
+    let body: LoginOptionsBody = read_json(body).await?;
+    let (account, key) = account_for(&state, &parts, &body.email, body.password).await?;
+    state.limiter.uncount(&key); // no guess: the sign-in comes next
+    json(StatusCode::OK, passkeys::options(&state, &account).await?)
+}
+
+async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let (parts, body) = req.into_parts();
+    let body: LoginBody = read_json(body).await?;
+    let device_name = check_name(&body.device_name)?;
+    let (account, key) = account_for(&state, &parts, &body.email, body.password).await?;
     // Only now: nobody without the password learns that there is a second step.
-    if let Err(e) = second_step::check(&state, &account, body.code.as_deref()).await {
+    let checked = second_step::check(
+        &state,
+        &account,
+        body.code.as_deref(),
+        body.passkey.as_ref(),
+    )
+    .await;
+    if let Err(e) = checked {
         if e.code == "second_step_required" {
             state.limiter.uncount(&key); // no guess: the app asks for the code next
         }
