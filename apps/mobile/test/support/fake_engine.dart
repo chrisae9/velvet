@@ -25,6 +25,9 @@ class FakeCall {
       'FakeCall($method, server: $server, clientId: $clientId)';
 }
 
+/// The setup code `linkStart` gives.
+const fakeSetupCode = 'velvettasks://pair?v=2&server=x&id=i&psk=fake-secret';
+
 /// Scripted [EngineApi] for widget and unit tests. It computes nothing: tests
 /// set the view models it returns, and read [calls] for what the UI asked.
 ///
@@ -388,16 +391,19 @@ class FakeEngineApi implements EngineApi {
     () => signedInResult,
   );
 
+  /// Default: refused, as the core refuses a text that isn't a code.
   @override
-  Future<SignedInDto> redeem(String server, String grant, String deviceName) =>
-      _nextAsync(
-        FakeCall(
-          'redeem',
-          server: server,
-          args: {'grant': grant, 'deviceName': deviceName},
-        ),
-        () => signedInResult,
-      );
+  Future<JoiningDto> joinStart(String code, String deviceName) => _nextAsync(
+    FakeCall('joinStart', args: {'code': code, 'deviceName': deviceName}),
+    () => throw const VelvetException(
+      'invalid_input',
+      'invalid setup code: expected a velvettasks:// link',
+    ),
+  );
+
+  @override
+  Future<LinkedDto?> joinPoll(String code) =>
+      _nextAsync(FakeCall('joinPoll', args: {'code': code}), () => null);
 
   @override
   Future<void> logout(String server, String token) => _nextAsync(
@@ -519,10 +525,35 @@ class FakeEngineApi implements EngineApi {
   );
 
   @override
-  Future<GrantDto> pair(String server, String token) => _nextAsync(
-    FakeCall('pair', server: server, args: {'token': token}),
-    () => const GrantDto(grant: 'fake-grant', expiresMs: 0),
+  Future<String> linkStart(String server, String token) => _nextAsync(
+    FakeCall('linkStart', server: server, args: {'token': token}),
+    () => fakeSetupCode,
   );
+
+  @override
+  Future<LinkStateDto> linkPoll(String code) => _nextAsync(
+    FakeCall('linkPoll', args: {'code': code}),
+    () => const LinkStateDto.open(),
+  );
+
+  @override
+  Future<void> linkChoose(
+    String code,
+    int number,
+    SessionConfigDto cfg,
+    String email,
+  ) => _nextAsync(
+    FakeCall(
+      'linkChoose',
+      server: cfg.server,
+      args: {'code': code, 'number': number, 'key': cfg.key, 'email': email},
+    ),
+    () {},
+  );
+
+  @override
+  Future<void> linkDeny(String code) =>
+      _nextAsync(FakeCall('linkDeny', args: {'code': code}), () {});
 
   @override
   Future<void> rotateAbort(String server, String token, String password) =>
@@ -580,22 +611,6 @@ class FakeEngineApi implements EngineApi {
   ParsedKeyDto parseKey(String text) => _next(
     FakeCall('parseKey', args: {'text': text}),
     () => ParsedKeyDto(key: text.trim()),
-  );
-
-  /// Default: refused, as the core refuses a text that isn't a code.
-  @override
-  PairCodeDto parsePairCode(String text) => _next(
-    FakeCall('parsePairCode', args: {'text': text}),
-    () => throw const VelvetException(
-      'invalid_input',
-      'invalid pairing code: expected a velvettasks:// link',
-    ),
-  );
-
-  @override
-  String pairLink(String server, String grant, String key) => _next(
-    FakeCall('pairLink', server: server, args: {'grant': grant, 'key': key}),
-    () => 'velvettasks://pair?server=$server&grant=$grant&key=$key',
   );
 
   /// Default: the core's shape, the token in the url's path.

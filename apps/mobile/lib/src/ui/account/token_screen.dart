@@ -17,9 +17,6 @@ import '../scope.dart';
 import '../theme.dart';
 import 'password_prompt.dart' show passwordErrorText;
 
-const pairScopeText =
-    'A token with pair can set up devices, which is as strong as a device.';
-
 /// A token's scopes, in the server's order, each with its line. `sync` is
 /// always included.
 const tokenScopes = [
@@ -30,7 +27,6 @@ const tokenScopes = [
     scope: 'tokens:write',
     line: "Create tokens, with at most this token's own scopes.",
   ),
-  (scope: 'pair', line: pairScopeText),
 ];
 
 /// A token's scopes in [tokenScopes]' order (any other last),

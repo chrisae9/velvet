@@ -7,8 +7,9 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api`, `server_api`, `session_config`, `session`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SessionConfig`
+// These functions are ignored because they are not marked as `pub`: `api`, `held`, `hold`, `one_call_api`, `server_api`, `session_config`, `session`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OneCallHttp`, `SessionConfig`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `call`, `clone`
 
 /// `GET info` of the server at `server`.
 Future<ServerInfoDto> accountInfo({required String server}) =>
@@ -42,17 +43,6 @@ Future<SignedInDto> login({
   password: password,
   deviceName: deviceName,
   code: code,
-);
-
-/// A session from a pairing code's grant.
-Future<SignedInDto> redeem({
-  required String server,
-  required String grant,
-  required String deviceName,
-}) => RustLib.instance.api.crateApiAccountRedeem(
-  server: server,
-  grant: grant,
-  deviceName: deviceName,
 );
 
 /// Revokes the session `token`.
@@ -163,9 +153,43 @@ Future<void> resetRequest({required String server, required String email}) =>
       email: email,
     );
 
-/// A single-use pairing grant for setting up another device.
-Future<GrantDto> pair({required String server, required String token}) =>
-    RustLib.instance.api.crateApiAccountPair(server: server, token: token);
+/// Starts linking another device: the setup code. It ends the one before.
+Future<String> linkStart({required String server, required String token}) =>
+    RustLib.instance.api.crateApiAccountLinkStart(server: server, token: token);
+
+/// How far the setup code `code` got; an error ends it.
+Future<LinkStateDto> linkPoll({required String code}) =>
+    RustLib.instance.api.crateApiAccountLinkPoll(code: code);
+
+/// The number the person chose; the wrong one ends the pairing. The new
+/// device gets `cfg`'s key.
+Future<void> linkChoose({
+  required String code,
+  required int number,
+  required SessionConfigDto cfg,
+  required String email,
+}) => RustLib.instance.api.crateApiAccountLinkChoose(
+  code: code,
+  number: number,
+  cfg: cfg,
+  email: email,
+);
+
+Future<void> linkDeny({required String code}) =>
+    RustLib.instance.api.crateApiAccountLinkDeny(code: code);
+
+/// Links this device with another's setup code: the number to choose there.
+Future<JoiningDto> joinStart({
+  required String code,
+  required String deviceName,
+}) => RustLib.instance.api.crateApiAccountJoinStart(
+  code: code,
+  deviceName: deviceName,
+);
+
+/// `None` until the other device agreed; then the session and the key, once.
+Future<LinkedDto?> joinPoll({required String code}) =>
+    RustLib.instance.api.crateApiAccountJoinPoll(code: code);
 
 /// Drops a pending rotation.
 Future<void> rotateAbort({
@@ -211,21 +235,6 @@ String keyWords({required String raw}) =>
 /// A key typed or pasted: 24 words or the raw key.
 ParsedKeyDto parseKey({required String text}) =>
     RustLib.instance.api.crateApiAccountParseKey(text: text);
-
-/// A `velvettasks://pair` code.
-PairCodeDto parsePairCode({required String text}) =>
-    RustLib.instance.api.crateApiAccountParsePairCode(text: text);
-
-/// A `velvettasks://pair` code for `grant` and the raw key `key`.
-String pairLink({
-  required String server,
-  required String grant,
-  required String key,
-}) => RustLib.instance.api.crateApiAccountPairLink(
-  server: server,
-  grant: grant,
-  key: key,
-);
 
 /// Taskwarrior's settings for the agent token `token` and the raw key `key`.
 TaskwarriorSettingsDto taskwarriorSettings({

@@ -111,8 +111,11 @@ abstract class EngineApi {
     String? code,
   ]);
 
-  /// A session from a pairing code's grant.
-  Future<SignedInDto> redeem(String server, String grant, String deviceName);
+  /// Links this device with another's setup code: the number to choose there.
+  Future<JoiningDto> joinStart(String code, String deviceName);
+
+  /// Null until the other device agreed; then the session and the key, once.
+  Future<LinkedDto?> joinPoll(String code);
 
   /// Revokes the session [token].
   Future<void> logout(String server, String token);
@@ -157,8 +160,22 @@ abstract class EngineApi {
   Future<void> verifyResend(String server, String token);
   Future<void> resetRequest(String server, String email);
 
-  /// A single-use pairing grant for setting up another device.
-  Future<GrantDto> pair(String server, String token);
+  /// Starts linking another device: the setup code. It ends the one before.
+  Future<String> linkStart(String server, String token);
+
+  /// How far the setup code [code] got; an error ends it.
+  Future<LinkStateDto> linkPoll(String code);
+
+  /// The number the person chose; the wrong one ends it. The new device gets
+  /// [cfg]'s key.
+  Future<void> linkChoose(
+    String code,
+    int number,
+    SessionConfigDto cfg,
+    String email,
+  );
+
+  Future<void> linkDeny(String code);
 
   /// Drops a pending key rotation.
   Future<void> rotateAbort(String server, String token, String password);
@@ -180,12 +197,6 @@ abstract class EngineApi {
 
   /// A key typed or pasted (24 words or raw), as its raw form.
   ParsedKeyDto parseKey(String text);
-
-  /// A `velvettasks://pair` code.
-  PairCodeDto parsePairCode(String text);
-
-  /// A `velvettasks://pair` code for [grant] and the raw key [key].
-  String pairLink(String server, String grant, String key);
 
   /// Taskwarrior's three sync settings for the agent token [token], the
   /// account's [clientId] and the raw key [key]. Holds the token and the key:
@@ -451,14 +462,12 @@ class RustEngineApi implements EngineApi {
   );
 
   @override
-  Future<SignedInDto> redeem(String server, String grant, String deviceName) =>
-      _guardAsync(
-        () => account.redeem(
-          server: server,
-          grant: grant,
-          deviceName: deviceName,
-        ),
-      );
+  Future<JoiningDto> joinStart(String code, String deviceName) =>
+      _guardAsync(() => account.joinStart(code: code, deviceName: deviceName));
+
+  @override
+  Future<LinkedDto?> joinPoll(String code) =>
+      _guardAsync(() => account.joinPoll(code: code));
 
   @override
   Future<void> logout(String server, String token) =>
@@ -553,8 +562,27 @@ class RustEngineApi implements EngineApi {
       _guardAsync(() => account.resetRequest(server: server, email: email));
 
   @override
-  Future<GrantDto> pair(String server, String token) =>
-      _guardAsync(() => account.pair(server: server, token: token));
+  Future<String> linkStart(String server, String token) =>
+      _guardAsync(() => account.linkStart(server: server, token: token));
+
+  @override
+  Future<LinkStateDto> linkPoll(String code) =>
+      _guardAsync(() => account.linkPoll(code: code));
+
+  @override
+  Future<void> linkChoose(
+    String code,
+    int number,
+    SessionConfigDto cfg,
+    String email,
+  ) => _guardAsync(
+    () =>
+        account.linkChoose(code: code, number: number, cfg: cfg, email: email),
+  );
+
+  @override
+  Future<void> linkDeny(String code) =>
+      _guardAsync(() => account.linkDeny(code: code));
 
   @override
   Future<void> rotateAbort(String server, String token, String password) =>
@@ -600,14 +628,6 @@ class RustEngineApi implements EngineApi {
   @override
   ParsedKeyDto parseKey(String text) =>
       _guard(() => account.parseKey(text: text));
-
-  @override
-  PairCodeDto parsePairCode(String text) =>
-      _guard(() => account.parsePairCode(text: text));
-
-  @override
-  String pairLink(String server, String grant, String key) =>
-      _guard(() => account.pairLink(server: server, grant: grant, key: key));
 
   @override
   TaskwarriorSettingsDto taskwarriorSettings(

@@ -1318,8 +1318,9 @@ pub async fn join(
         .await
         .map_err(join_error)?;
     eprintln!("Choose {} on your other device.", joiner.number());
+    let start = std::time::Instant::now();
     let (signed, linked) = loop {
-        std::thread::sleep(POLL);
+        wait_to_link(start)?;
         if let Some(got) = joiner.poll().await? {
             break got;
         }
@@ -1372,9 +1373,10 @@ pub async fn pair(dir: &Path, json: bool) -> Result<()> {
         );
         println!("{}", linker.code());
     }
+    let start = std::time::Instant::now();
     loop {
         match linker.poll().await.map_err(|e| s.err(dir, e))? {
-            LinkState::Open | LinkState::Linking => std::thread::sleep(POLL),
+            LinkState::Open | LinkState::Linking => wait_to_link(start)?,
             LinkState::Asks {
                 device_name,
                 numbers,
@@ -1400,6 +1402,16 @@ pub async fn pair(dir: &Path, json: bool) -> Result<()> {
     } else {
         println!("Device linked.");
     }
+    Ok(())
+}
+
+/// Waits until the next poll. The server says when a code has expired, unless
+/// it can't be reached: codes last 10 minutes, and an approval 2 more.
+fn wait_to_link(start: std::time::Instant) -> Result<()> {
+    if start.elapsed().as_secs() > 15 * 60 {
+        bail!("This setup code has expired. Make a new one.");
+    }
+    std::thread::sleep(POLL);
     Ok(())
 }
 

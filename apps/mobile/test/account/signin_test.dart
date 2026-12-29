@@ -100,9 +100,19 @@ class SignInEngine extends FakeEngineApi {
   }
 
   @override
-  Future<SignedInDto> redeem(String server, String grant, String deviceName) {
-    log.add('redeem');
-    return super.redeem(server, grant, deviceName);
+  Future<JoiningDto> joinStart(String code, String deviceName) async {
+    log.add('joinStart');
+    return const JoiningDto(server: server, number: 64);
+  }
+
+  /// Agreed at the second question.
+  int _polls = 0;
+
+  @override
+  Future<LinkedDto?> joinPoll(String code) async {
+    _polls++;
+    if (_polls.isOdd) return null;
+    return LinkedDto(signed: signedInResult, key: key, email: email);
   }
 
   @override
@@ -130,12 +140,6 @@ class SignInEngine extends FakeEngineApi {
     if (t.startsWith('words ')) return ParsedKeyDto(key: t.substring(6));
     if (t.length != 43) throw err('invalid_input', 'not a key');
     return ParsedKeyDto(key: t);
-  }
-
-  @override
-  PairCodeDto parsePairCode(String text) {
-    accountCalls.add(FakeCall('parsePairCode', args: {'text': text}));
-    return PairCodeDto.pair(server: server, grant: 'g', key: key);
   }
 
   @override
@@ -343,10 +347,36 @@ void main() {
       );
     });
 
-    test('a pairing code signs in with its key', () async {
+    test('a setup code signs in with the key the other device sends, once it '
+        'agreed', () async {
       final f = await fakes();
-      expect(await f.signIn.redeemCode('velvettasks://pair?x'), done0);
-      expect(f.log.take(2), ['redeem', 'check right']);
+      const number = NumberStep(64);
+      expect(await f.signIn.redeemCode('velvettasks://pair?x'), number);
+      expect(await f.signIn.wait(), number);
+      await expectLater(f.signIn.linked(), throwsA(isA<VelvetException>()));
+      expect(await f.signIn.wait(), isA<LinkedStep>());
+      expect(f.log, ['joinStart']);
+      expect(await f.signIn.linked(), done0);
+      expect(f.log.take(2), ['joinStart', 'check right']);
+    });
+
+    test('a cancel while a device is being linked signs its session '
+        'out', () async {
+      final f = await fakes();
+      await f.signIn.redeemCode('velvettasks://pair?x');
+      await f.signIn.wait();
+      final late = f.signIn.wait(); // the other device agrees just now
+      final failed = expectLater(late, throwsA(isA<VelvetException>()));
+      await f.signIn.cancel();
+      await failed;
+      expect(f.log, ['joinStart', 'logout']);
+
+      await f.signIn.redeemCode('velvettasks://pair?x');
+      await f.signIn.wait();
+      await f.signIn.wait();
+      await f.signIn.cancel();
+      expect(f.log, ['joinStart', 'logout', 'joinStart', 'logout']);
+      expect(f.stored, isEmpty);
     });
 
     // Rule 2: the key.
@@ -1199,30 +1229,15 @@ void main() {
       );
     });
 
-    test("a pairing code's key survives the question", () async {
+    test("a linked device's key survives the question", () async {
       final f = await fakes(prefs: synced(), local: true, uid: uidB, ask: true);
       f.engine.fail('joinSession', chooseJoin);
-      expect(
-        await f.signIn.redeemCode('velvettasks://pair?x'),
-        isA<OtherAccountStep>(),
-      );
+      await f.signIn.redeemCode('velvettasks://pair?x');
+      await f.signIn.wait();
+      await f.signIn.wait();
+      expect(await f.signIn.linked(), isA<OtherAccountStep>());
       expect(await f.signIn.continueWith(SignInChoice.addLocal), done0);
     });
-
-    test(
-      'a pairing code takes the uid from me when the session has none',
-      () async {
-        final f = await fakes(prefs: synced(), local: true);
-        f.engine.meResult = const MeDto(
-          email: email,
-          emailVerified: true,
-          uid: uidB,
-          clientId: id,
-          keyFormat: 2,
-        );
-        expect(await f.signIn.redeemCode('velvettasks://pair?x'), asked);
-      },
-    );
 
     test(
       'stores lastUid and lastEmail only when the sign-in completes',

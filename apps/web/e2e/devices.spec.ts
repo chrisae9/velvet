@@ -211,6 +211,7 @@ test("a wrong number or a no links nothing", async ({ freshPage: a }) => {
       const number = await b.getByTestId("link-number").innerText();
       const ask = setup.getByRole("group", { name: "Link this device?" });
       if (wrong) {
+        await expect(ask.getByRole("button", { name: /^\d\d$/ })).toHaveCount(3);
         const numbers = await ask.getByRole("button", { name: /^\d\d$/ }).allInnerTexts();
         await ask.getByRole("button", { name: numbers.find((n) => n !== number)!, exact: true }).click();
         await expect(setup.getByRole("alert")).toContainText("That's not the number on the new device");
@@ -293,7 +294,7 @@ test("a token is shown once with its settings", async ({ freshPage: page }) => {
   await expect(rows).toHaveCount(2);
   const row = rows.filter({ hasText: "claude on desktop" });
   await expect(row).toContainText("Token");
-  await expect(row).toContainText("sync, account:read, pair");
+  await expect(row).toContainText("sync, account:read, devices:write");
   await expect(row).toContainText("Never expires");
   await dialog.getByRole("button", { name: "Create token" }).click();
   await expect(name).toHaveValue("");

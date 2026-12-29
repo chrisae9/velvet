@@ -1518,7 +1518,7 @@ impl std::fmt::Debug for SessionConfigDto {
     }
 }
 
-/// A new device session (`signup`, `login`, `redeem`). `Debug` hides the token.
+/// A new device session (`signup`, `login`). `Debug` hides the token.
 #[derive(Clone, PartialEq)]
 pub struct SignedInDto {
     pub token: String,
@@ -1696,28 +1696,59 @@ impl std::fmt::Debug for NewTokenDto {
     }
 }
 
-/// A single-use pairing grant. `Debug` hides the grant.
-#[derive(Clone, PartialEq)]
-pub struct GrantDto {
-    pub grant: String,
-    pub expires_ms: i64,
+/// How far linking another device got (`link_device::LinkState`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum LinkStateDto {
+    /// The code: no device has used it yet.
+    Open,
+    /// A device has: its name, in its own words, and the numbers to choose from.
+    Asks {
+        device_name: String,
+        numbers: Vec<u8>,
+    },
+    Linking,
+    Linked,
 }
 
-impl std::fmt::Debug for GrantDto {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GrantDto")
-            .field("grant", &"<redacted>")
-            .field("expires_ms", &self.expires_ms)
-            .finish()
+impl From<core::link_device::LinkState> for LinkStateDto {
+    fn from(s: core::link_device::LinkState) -> Self {
+        use core::link_device::LinkState as S;
+        match s {
+            S::Open => LinkStateDto::Open,
+            S::Asks {
+                device_name,
+                numbers,
+            } => LinkStateDto::Asks {
+                device_name,
+                numbers: numbers.to_vec(),
+            },
+            S::Linking => LinkStateDto::Linking,
+            S::Linked => LinkStateDto::Linked,
+        }
     }
 }
 
-impl From<core::account::Grant> for GrantDto {
-    fn from(g: core::account::Grant) -> Self {
-        GrantDto {
-            grant: g.grant,
-            expires_ms: g.expires_ms,
-        }
+/// This device being linked: `number` is chosen on the other one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JoiningDto {
+    pub server: String,
+    pub number: u8,
+}
+
+/// What the other device handed over. `Debug` hides the key.
+#[derive(Clone, PartialEq)]
+pub struct LinkedDto {
+    pub signed: SignedInDto,
+    pub key: String,
+    pub email: String,
+}
+
+impl std::fmt::Debug for LinkedDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkedDto")
+            .field("signed", &self.signed)
+            .field("key", &"<redacted>")
+            .finish()
     }
 }
 
@@ -1792,34 +1823,6 @@ impl std::fmt::Debug for ParsedKeyDto {
         f.debug_struct("ParsedKeyDto")
             .field("key", &"<redacted>")
             .finish()
-    }
-}
-
-/// A pairing code: a `velvettasks://pair` grant. `Debug` hides the grant and the
-/// key, and so does Dart's `toString` (freezed would print them).
-#[derive(Clone, PartialEq)]
-#[flutter_rust_bridge::frb(dart_code = "
-  @override
-  String toString() => 'PairCodeDto(<redacted>)';
-")]
-pub enum PairCodeDto {
-    Pair {
-        server: String,
-        grant: String,
-        key: String,
-    },
-}
-
-impl std::fmt::Debug for PairCodeDto {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PairCodeDto::Pair { server, .. } => f
-                .debug_struct("Pair")
-                .field("server", server)
-                .field("grant", &"<redacted>")
-                .field("key", &"<redacted>")
-                .finish(),
-        }
     }
 }
 

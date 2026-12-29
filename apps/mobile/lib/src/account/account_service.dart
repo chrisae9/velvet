@@ -126,7 +126,7 @@ class CreatedToken {
 }
 
 /// A setup code for another device and when it arrived (it lasts 10
-/// minutes from then). Holds the key: never log it.
+/// minutes from then). Holds a secret: never log it.
 @immutable
 class PairCodeResult {
   final String code;
@@ -406,18 +406,30 @@ class AccountService {
   Future<void> resetRequest(String server, String email) =>
       engine.resetRequest(engine.normalizeServer(server), email);
 
-  /// A setup code for another device. Held: a key replacement can't hand out
-  /// the key it is replacing.
-  Future<PairCodeResult> pairCode() => _held(
-    () => _withSession((x) async {
-      final g = await engine.pair(x.server, x.token);
-      return PairCodeResult(
-        code: engine.pairLink(x.server, g.grant, x.key),
-        receivedAt: clock.now(),
-      );
-    }),
+  /// A setup code for another device; it ends the one before.
+  Future<PairCodeResult> pairCode() => _withSession(
+    (x) async => PairCodeResult(
+      code: await engine.linkStart(x.server, x.token),
+      receivedAt: clock.now(),
+    ),
+  );
+
+  /// How far the setup code [code] got; an error ends it.
+  Future<LinkStateDto> linkState(String code) =>
+      _withSession((_) => engine.linkPoll(code));
+
+  /// The number chosen for the new device; the wrong one ends it. Held: a key
+  /// replacement can't hand out the key it is replacing.
+  Future<void> linkChoose(String code, int number) => _held(
+    () => _withSession(
+      (x) => engine.linkChoose(code, number, configOf(x), x.account.email),
+    ),
     syncIf: _never,
   );
+
+  /// Nothing can be linked with [code] any more.
+  Future<void> linkDeny(String code) =>
+      _withSession((_) => engine.linkDeny(code));
 
   /// The account's key, after the password is checked. Held: a key
   /// replacement can't hand out the key it is replacing.

@@ -1,25 +1,23 @@
-// Set up another device: "Show a setup code" makes a pairing code (10
-// minutes, single use) and shows it as a QR and as text with Copy, the
-// warning and a countdown. The port of the web's `PairPanel.tsx`, copy
-// included. The code goes (from state too) on Hide, on expiry and when the
-// screen is left (dispose). No FLAG_SECURE: the warning covers screenshots,
-// as on the web.
+// Set up another device: "Show a setup code" shows it as a QR and as text with
+// Copy and a countdown (10 minutes). Once the new device has used it, this
+// asks for the number that one shows; only then is it linked. The port of the
+// web's `PairPanel.tsx`, copy included. The code goes on Hide, on expiry and
+// when the screen is left (dispose), and nothing can be linked with it then.
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-import '../../account/account_service.dart' show PairCodeResult;
+import '../../account/account_service.dart' show AccountService, PairCodeResult;
+import '../../rust/api/types.dart';
 import '../common/copy_secret.dart';
 import '../common/inline_error.dart';
-import '../common/note_box.dart';
 import '../scope.dart';
 import 'password_prompt.dart' show passwordErrorText;
 
-const pairWarningText =
-    'Anyone with this code can sign in as you and read your tasks for the '
-    "next 10 minutes. Don't share it or screenshot it.";
+/// How often each side of a device being linked asks.
+const linkPollEvery = Duration(seconds: 2);
 
 /// A setup code's lifetime, from when it arrived (the spec's 10 minutes).
 const pairLifetime = Duration(minutes: 10);
@@ -55,29 +53,45 @@ class PairPanel extends StatefulWidget {
 class _PairPanelState extends State<PairPanel> {
   PairCodeResult? _shown;
   bool _busy = false;
-  bool _expired = false;
+  LinkStateDto _link = const LinkStateDto.open();
+  late AccountService _accounts;
+
+  /// What became of the last code.
+  String? _said;
   String? _error;
   Timer? _tick;
+  Timer? _poll;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _accounts = VelvetScope.of(context).accounts;
+  }
 
   @override
   void dispose() {
-    _tick?.cancel();
-    _shown = null;
+    _stop(deny: true);
     super.dispose();
   }
 
   Future<void> _show() async {
-    final accounts = VelvetScope.of(context).accounts;
     setState(() {
       _busy = true;
       _error = null;
-      _expired = false;
+      _said = null;
     });
     try {
-      final r = await accounts.pairCode();
-      if (!mounted) return;
-      setState(() => _shown = r);
+      final r = await _accounts.pairCode();
+      if (!mounted) {
+        unawaited(_accounts.linkDeny(r.code).catchError((_) {}));
+        return;
+      }
+      setState(() {
+        _shown = r;
+        _link = const LinkStateDto.open();
+      });
       _tick?.cancel();
+      _again();
       _tick = Timer.periodic(const Duration(seconds: 1), (_) => _ticked());
     } on Object catch (e) {
       if (mounted) setState(() => _error = passwordErrorText(e));
@@ -88,21 +102,67 @@ class _PairPanelState extends State<PairPanel> {
 
   void _ticked() {
     final shown = _shown;
-    if (shown == null || !mounted) return;
+    if (shown == null || !mounted || _link is LinkStateDto_Linking) return;
     final now = VelvetScope.of(context).clock.now();
     if (pairLeft(shown.receivedAt, now) == Duration.zero) {
-      _hide(expired: true);
+      _hide(said: 'This code has expired.');
     } else {
       setState(() {});
     }
   }
 
-  void _hide({bool expired = false}) {
+  /// Asks how far the new device got, and again until the code is gone.
+  void _again() => _poll = Timer(linkPollEvery, () async {
+    final shown = _shown;
+    if (shown == null) return;
+    try {
+      final next = await _accounts.linkState(shown.code);
+      if (!mounted || !identical(_shown, shown)) return;
+      if (next is LinkStateDto_Linked) {
+        _hide(said: 'Device linked.', deny: false);
+      } else {
+        setState(() => _link = next);
+        _again();
+      }
+    } on Object catch (e) {
+      if (mounted && identical(_shown, shown)) _failed(e);
+    }
+  });
+
+  Future<void> _choose(int number) async {
+    final shown = _shown!;
+    setState(() => _busy = true);
+    try {
+      await _accounts.linkChoose(shown.code, number);
+      if (mounted) setState(() => _link = const LinkStateDto.linking());
+    } on Object catch (e) {
+      if (mounted) _failed(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _failed(Object e) {
+    _hide(deny: false);
+    setState(() => _error = passwordErrorText(e));
+  }
+
+  /// The code goes; with [deny], nothing can be linked with it any more (once
+  /// a number was chosen, the server goes on).
+  void _stop({required bool deny}) {
     _tick?.cancel();
-    _tick = null;
+    _poll?.cancel();
+    final shown = _shown;
+    _shown = null;
+    if (deny && shown != null) {
+      unawaited(_accounts.linkDeny(shown.code).catchError((_) {}));
+    }
+  }
+
+  void _hide({String? said, bool deny = true}) {
     setState(() {
-      _shown = null;
-      _expired = expired;
+      _stop(deny: deny);
+      _said = said;
     });
     widget.onHidden();
   }
@@ -119,19 +179,16 @@ class _PairPanelState extends State<PairPanel> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'A setup code signs another device in to this account with its '
-            'key: no password or key to type. It works once.',
+            'Your new device signs in and gets your encryption key, with '
+            'nothing to type.',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-          if (_expired)
+          if (_said case final said?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Semantics(
-                liveRegion: true,
-                child: const Text('This code has expired.'),
-              ),
+              child: Semantics(liveRegion: true, child: Text(said)),
             ),
           const SizedBox(height: 8),
           OutlinedButton(
@@ -142,10 +199,16 @@ class _PairPanelState extends State<PairPanel> {
         ],
       );
     }
+    final link = _link;
+    if (link is LinkStateDto_Linking) {
+      return Semantics(liveRegion: true, child: const Text('Linking…'));
+    }
+    if (link is LinkStateDto_Asks) return _asks(link);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const NoteBox(text: pairWarningText, warning: true),
+        const Text('Scan this code on your new device, or paste it there.'),
+        const SizedBox(height: 8),
         Center(
           child: Semantics(
             label: 'QR code of the setup code',
@@ -186,4 +249,45 @@ class _PairPanelState extends State<PairPanel> {
       ],
     );
   }
+
+  Widget _asks(LinkStateDto_Asks asks) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Semantics(
+        liveRegion: true,
+        header: true,
+        child: Text(
+          'Link this device?',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        '${asks.deviceName} wants to join your account. It will be able to see '
+        'and change all your tasks.',
+      ),
+      const SizedBox(height: 8),
+      const Text('Choose the number it shows:'),
+      const SizedBox(height: 8),
+      Row(
+        spacing: 8,
+        children: [
+          for (final n in asks.numbers)
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _busy ? null : () => _choose(n),
+                child: Text('$n', style: const TextStyle(fontSize: 22)),
+              ),
+            ),
+        ],
+      ),
+      Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: TextButton(
+          onPressed: _busy ? null : _hide,
+          child: const Text("Don't link"),
+        ),
+      ),
+    ],
+  );
 }

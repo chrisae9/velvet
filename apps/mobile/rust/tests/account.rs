@@ -97,19 +97,33 @@ async fn account_session_sync_and_rotation() {
     );
     sync_session(cfg.clone()).await.unwrap();
 
-    // Another device, set up with a pairing code, pulls it.
-    let grant = pair(server.clone(), signed.token.clone()).await.unwrap();
-    assert!(grant.expires_ms > 0);
-    let link = pair_link(server.clone(), grant.grant.clone(), key.clone()).unwrap();
-    let PairCodeDto::Pair {
-        grant: code_grant,
-        key: code_key,
-        ..
-    } = parse_pair_code(link).unwrap();
-    assert_eq!(code_key, key);
-    let other = redeem(server.clone(), code_grant, "cli".into())
+    // Another device, linked with a setup code, pulls it.
+    let code = link_start(server.clone(), signed.token.clone())
         .await
         .unwrap();
+    assert!(!code.contains(&key));
+    assert_eq!(link_poll(code.clone()).await.unwrap(), LinkStateDto::Open);
+    let joining = join_start(code.clone(), "cli".into()).await.unwrap();
+    assert_eq!(joining.server, server);
+    assert!(join_poll(code.clone()).await.unwrap().is_none());
+    let LinkStateDto::Asks {
+        device_name,
+        numbers,
+    } = link_poll(code.clone()).await.unwrap()
+    else {
+        panic!("it should ask");
+    };
+    assert_eq!(device_name, "cli");
+    assert!(numbers.contains(&joining.number));
+    link_choose(code.clone(), joining.number, cfg.clone(), "a@b.test".into())
+        .await
+        .unwrap();
+    let linked = join_poll(code.clone()).await.unwrap().expect("linked");
+    assert_eq!((&linked.key, linked.email.as_str()), (&key, "a@b.test"));
+    assert!(!format!("{linked:?}").contains(&key));
+    assert_eq!(link_poll(code).await.unwrap(), LinkStateDto::Linked);
+    assert!(link_poll("another".into()).await.is_err());
+    let other = linked.signed;
     assert_eq!(other.client_id, signed.client_id);
     let other_dir = tempfile::tempdir().unwrap();
     let other_engine = Engine::open_sqlite(

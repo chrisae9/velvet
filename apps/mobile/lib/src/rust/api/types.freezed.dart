@@ -3320,6 +3320,342 @@ as String?,
 }
 
 /// @nodoc
+mixin _$LinkStateDto {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkStateDto);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'LinkStateDto()';
+}
+
+
+}
+
+/// @nodoc
+class $LinkStateDtoCopyWith<$Res>  {
+$LinkStateDtoCopyWith(LinkStateDto _, $Res Function(LinkStateDto) __);
+}
+
+
+/// Adds pattern-matching-related methods to [LinkStateDto].
+extension LinkStateDtoPatterns on LinkStateDto {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( LinkStateDto_Open value)?  open,TResult Function( LinkStateDto_Asks value)?  asks,TResult Function( LinkStateDto_Linking value)?  linking,TResult Function( LinkStateDto_Linked value)?  linked,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case LinkStateDto_Open() when open != null:
+return open(_that);case LinkStateDto_Asks() when asks != null:
+return asks(_that);case LinkStateDto_Linking() when linking != null:
+return linking(_that);case LinkStateDto_Linked() when linked != null:
+return linked(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( LinkStateDto_Open value)  open,required TResult Function( LinkStateDto_Asks value)  asks,required TResult Function( LinkStateDto_Linking value)  linking,required TResult Function( LinkStateDto_Linked value)  linked,}){
+final _that = this;
+switch (_that) {
+case LinkStateDto_Open():
+return open(_that);case LinkStateDto_Asks():
+return asks(_that);case LinkStateDto_Linking():
+return linking(_that);case LinkStateDto_Linked():
+return linked(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( LinkStateDto_Open value)?  open,TResult? Function( LinkStateDto_Asks value)?  asks,TResult? Function( LinkStateDto_Linking value)?  linking,TResult? Function( LinkStateDto_Linked value)?  linked,}){
+final _that = this;
+switch (_that) {
+case LinkStateDto_Open() when open != null:
+return open(_that);case LinkStateDto_Asks() when asks != null:
+return asks(_that);case LinkStateDto_Linking() when linking != null:
+return linking(_that);case LinkStateDto_Linked() when linked != null:
+return linked(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  open,TResult Function( String deviceName,  Uint8List numbers)?  asks,TResult Function()?  linking,TResult Function()?  linked,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case LinkStateDto_Open() when open != null:
+return open();case LinkStateDto_Asks() when asks != null:
+return asks(_that.deviceName,_that.numbers);case LinkStateDto_Linking() when linking != null:
+return linking();case LinkStateDto_Linked() when linked != null:
+return linked();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  open,required TResult Function( String deviceName,  Uint8List numbers)  asks,required TResult Function()  linking,required TResult Function()  linked,}) {final _that = this;
+switch (_that) {
+case LinkStateDto_Open():
+return open();case LinkStateDto_Asks():
+return asks(_that.deviceName,_that.numbers);case LinkStateDto_Linking():
+return linking();case LinkStateDto_Linked():
+return linked();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  open,TResult? Function( String deviceName,  Uint8List numbers)?  asks,TResult? Function()?  linking,TResult? Function()?  linked,}) {final _that = this;
+switch (_that) {
+case LinkStateDto_Open() when open != null:
+return open();case LinkStateDto_Asks() when asks != null:
+return asks(_that.deviceName,_that.numbers);case LinkStateDto_Linking() when linking != null:
+return linking();case LinkStateDto_Linked() when linked != null:
+return linked();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class LinkStateDto_Open extends LinkStateDto {
+  const LinkStateDto_Open(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkStateDto_Open);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'LinkStateDto.open()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class LinkStateDto_Asks extends LinkStateDto {
+  const LinkStateDto_Asks({required this.deviceName, required this.numbers}): super._();
+  
+
+ final  String deviceName;
+ final  Uint8List numbers;
+
+/// Create a copy of LinkStateDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$LinkStateDto_AsksCopyWith<LinkStateDto_Asks> get copyWith => _$LinkStateDto_AsksCopyWithImpl<LinkStateDto_Asks>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkStateDto_Asks&&(identical(other.deviceName, deviceName) || other.deviceName == deviceName)&&const DeepCollectionEquality().equals(other.numbers, numbers));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,deviceName,const DeepCollectionEquality().hash(numbers));
+
+@override
+String toString() {
+  return 'LinkStateDto.asks(deviceName: $deviceName, numbers: $numbers)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $LinkStateDto_AsksCopyWith<$Res> implements $LinkStateDtoCopyWith<$Res> {
+  factory $LinkStateDto_AsksCopyWith(LinkStateDto_Asks value, $Res Function(LinkStateDto_Asks) _then) = _$LinkStateDto_AsksCopyWithImpl;
+@useResult
+$Res call({
+ String deviceName, Uint8List numbers
+});
+
+
+
+
+}
+/// @nodoc
+class _$LinkStateDto_AsksCopyWithImpl<$Res>
+    implements $LinkStateDto_AsksCopyWith<$Res> {
+  _$LinkStateDto_AsksCopyWithImpl(this._self, this._then);
+
+  final LinkStateDto_Asks _self;
+  final $Res Function(LinkStateDto_Asks) _then;
+
+/// Create a copy of LinkStateDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? deviceName = null,Object? numbers = null,}) {
+  return _then(LinkStateDto_Asks(
+deviceName: null == deviceName ? _self.deviceName : deviceName // ignore: cast_nullable_to_non_nullable
+as String,numbers: null == numbers ? _self.numbers : numbers // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class LinkStateDto_Linking extends LinkStateDto {
+  const LinkStateDto_Linking(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkStateDto_Linking);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'LinkStateDto.linking()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class LinkStateDto_Linked extends LinkStateDto {
+  const LinkStateDto_Linked(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LinkStateDto_Linked);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'LinkStateDto.linked()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$ListKeyDto {
 
 
@@ -3865,255 +4201,6 @@ class _$MonthlyByDto_NthWeekdayCopyWithImpl<$Res>
 n: null == n ? _self.n : n // ignore: cast_nullable_to_non_nullable
 as int,weekday: null == weekday ? _self.weekday : weekday // ignore: cast_nullable_to_non_nullable
 as WeekdayDto,
-  ));
-}
-
-
-}
-
-/// @nodoc
-mixin _$PairCodeDto {
-
- String get server; String get grant; String get key;
-/// Create a copy of PairCodeDto
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$PairCodeDtoCopyWith<PairCodeDto> get copyWith => _$PairCodeDtoCopyWithImpl<PairCodeDto>(this as PairCodeDto, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PairCodeDto&&(identical(other.server, server) || other.server == server)&&(identical(other.grant, grant) || other.grant == grant)&&(identical(other.key, key) || other.key == key));
-}
-
-
-@override
-int get hashCode => Object.hash(runtimeType,server,grant,key);
-
-
-
-}
-
-/// @nodoc
-abstract mixin class $PairCodeDtoCopyWith<$Res>  {
-  factory $PairCodeDtoCopyWith(PairCodeDto value, $Res Function(PairCodeDto) _then) = _$PairCodeDtoCopyWithImpl;
-@useResult
-$Res call({
- String server, String grant, String key
-});
-
-
-
-
-}
-/// @nodoc
-class _$PairCodeDtoCopyWithImpl<$Res>
-    implements $PairCodeDtoCopyWith<$Res> {
-  _$PairCodeDtoCopyWithImpl(this._self, this._then);
-
-  final PairCodeDto _self;
-  final $Res Function(PairCodeDto) _then;
-
-/// Create a copy of PairCodeDto
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? server = null,Object? grant = null,Object? key = null,}) {
-  return _then(_self.copyWith(
-server: null == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
-as String,grant: null == grant ? _self.grant : grant // ignore: cast_nullable_to_non_nullable
-as String,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [PairCodeDto].
-extension PairCodeDtoPatterns on PairCodeDto {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PairCodeDto_Pair value)?  pair,required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case PairCodeDto_Pair() when pair != null:
-return pair(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PairCodeDto_Pair value)  pair,}){
-final _that = this;
-switch (_that) {
-case PairCodeDto_Pair():
-return pair(_that);}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PairCodeDto_Pair value)?  pair,}){
-final _that = this;
-switch (_that) {
-case PairCodeDto_Pair() when pair != null:
-return pair(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String server,  String grant,  String key)?  pair,required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case PairCodeDto_Pair() when pair != null:
-return pair(_that.server,_that.grant,_that.key);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String server,  String grant,  String key)  pair,}) {final _that = this;
-switch (_that) {
-case PairCodeDto_Pair():
-return pair(_that.server,_that.grant,_that.key);}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String server,  String grant,  String key)?  pair,}) {final _that = this;
-switch (_that) {
-case PairCodeDto_Pair() when pair != null:
-return pair(_that.server,_that.grant,_that.key);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-
-
-class PairCodeDto_Pair extends PairCodeDto {
-  const PairCodeDto_Pair({required this.server, required this.grant, required this.key}): super._();
-  
-
-@override final  String server;
-@override final  String grant;
-@override final  String key;
-
-/// Create a copy of PairCodeDto
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$PairCodeDto_PairCopyWith<PairCodeDto_Pair> get copyWith => _$PairCodeDto_PairCopyWithImpl<PairCodeDto_Pair>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PairCodeDto_Pair&&(identical(other.server, server) || other.server == server)&&(identical(other.grant, grant) || other.grant == grant)&&(identical(other.key, key) || other.key == key));
-}
-
-
-@override
-int get hashCode => Object.hash(runtimeType,server,grant,key);
-
-
-
-}
-
-/// @nodoc
-abstract mixin class $PairCodeDto_PairCopyWith<$Res> implements $PairCodeDtoCopyWith<$Res> {
-  factory $PairCodeDto_PairCopyWith(PairCodeDto_Pair value, $Res Function(PairCodeDto_Pair) _then) = _$PairCodeDto_PairCopyWithImpl;
-@override @useResult
-$Res call({
- String server, String grant, String key
-});
-
-
-
-
-}
-/// @nodoc
-class _$PairCodeDto_PairCopyWithImpl<$Res>
-    implements $PairCodeDto_PairCopyWith<$Res> {
-  _$PairCodeDto_PairCopyWithImpl(this._self, this._then);
-
-  final PairCodeDto_Pair _self;
-  final $Res Function(PairCodeDto_Pair) _then;
-
-/// Create a copy of PairCodeDto
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? server = null,Object? grant = null,Object? key = null,}) {
-  return _then(PairCodeDto_Pair(
-server: null == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
-as String,grant: null == grant ? _self.grant : grant // ignore: cast_nullable_to_non_nullable
-as String,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
-as String,
   ));
 }
 

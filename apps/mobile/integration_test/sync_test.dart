@@ -59,12 +59,20 @@ String _code() {
 }
 
 /// Writes a setup code for the host into `e2e-code` (it reads it with
-/// `run-as`), then the marker [name].
+/// `run-as`), then the marker [name]; then links the host's CLI, by the number
+/// that it shows.
 Future<void> _codeForHost(Rig r, String name) async {
   final pc = await r.accounts.pairCode();
   final dir = await getApplicationSupportDirectory();
   await File('${dir.path}/e2e-code').writeAsString(pc.code, flush: true);
   await marker(name);
+  final number = await hostSignal('NUMBER');
+  expect(number, isNotNull, reason: 'the host never used the setup code');
+  Future<bool> reaches(bool Function(LinkStateDto s) state) =>
+      eventually(() async => state(await r.accounts.linkState(pc.code)));
+  expect(await reaches((s) => s is LinkStateDto_Asks), isTrue);
+  await r.accounts.linkChoose(pc.code, int.parse(number!.trim()));
+  expect(await reaches((s) => s is LinkStateDto_Linked), isTrue);
 }
 
 /// A sign-in step of the kind [T] among the rig's last sign-in's.

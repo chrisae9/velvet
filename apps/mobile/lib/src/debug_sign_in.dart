@@ -23,3 +23,19 @@ Future<void> signInForE2e(
     debugPrint('e2e sign-in failed: ${e.runtimeType}');
   }
 }
+
+/// For the emulator tests: signs in with the setup [code] once the host chose
+/// the number, which this leaves for it in `e2e-number` in [dir].
+Future<SignInStep> linkForE2e(SignIn signIn, String code, Directory dir) async {
+  var step = await signIn.redeemCode(code);
+  if (step is NumberStep) {
+    final aside = File('${dir.path}/e2e-number-tmp');
+    aside.writeAsStringSync('${step.number}\n');
+    aside.renameSync('${dir.path}/e2e-number');
+  }
+  while (step is NumberStep) {
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    step = await signIn.wait();
+  }
+  return signIn.linked();
+}

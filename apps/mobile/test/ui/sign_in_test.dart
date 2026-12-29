@@ -515,7 +515,7 @@ void main() {
         'parseKey',
         const VelvetException(
           'invalid_input',
-          'invalid key: this is a pairing code: use it to set '
+          'invalid key: this is a setup code: use it to set '
               'up the device, not as a key',
         ),
       )
@@ -546,7 +546,7 @@ void main() {
     );
     await tryKey(
       'velvettasks://pair?x',
-      "That isn't a valid key (this is a pairing code: use it to set up the "
+      "That isn't a valid key (this is a setup code: use it to set up the "
           'device, not as a key).',
     );
     await tryKey(
@@ -563,10 +563,7 @@ void main() {
 
   testWidgets('a scanned code signs in', (tester) async {
     final engine = _engine()
-      ..answer(
-        'parsePairCode',
-        const PairCodeDto.pair(server: _server, grant: 'g1', key: 'raw-key'),
-      );
+      ..answer('joinStart', const JoiningDto(server: _server, number: 64));
     final io = FakeDeviceIo()..scanned = 'velvettasks://pair?scanned';
     final app = await pumpVelvet(
       tester,
@@ -578,26 +575,36 @@ void main() {
     await _tapText(tester, 'Scan a QR code');
 
     expect(
-      engine.callsTo('parsePairCode').single.args['text'],
+      engine.callsTo('joinStart').single.args['code'],
       'velvettasks://pair?scanned',
     );
-    final redeem = engine.callsTo('redeem').single;
-    expect(redeem.server, _server);
-    expect(redeem.args['grant'], 'g1');
+    expect(find.text('Choose this number on your other device.'), findsOne);
+    expect(find.text('64'), findsOneWidget);
+    // Not yet; then the other device agreed.
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('64'), findsOneWidget);
+    engine.answer(
+      'joinPoll',
+      LinkedDto(
+        signed: engine.signedInResult,
+        key: 'raw-key',
+        email: 'ana@example.com',
+      ),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
     expect(app.settings.mode, DeviceMode.synced);
     expect(await app.secrets.encryptionKey.read(), 'raw-key');
     expect(find.text('My Tasks'), findsWidgets);
   });
 
-  testWidgets("a refused pairing code shows the core's message", (
-    tester,
-  ) async {
+  testWidgets("a refused setup code shows the core's message", (tester) async {
     final engine = _engine()
       ..fail(
-        'parsePairCode',
+        'joinStart',
         const VelvetException(
           'invalid_input',
-          'invalid pairing code: not a Velvet pairing code',
+          'invalid setup code: not a Velvet setup code',
         ),
       );
     final app = await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
@@ -607,11 +614,11 @@ void main() {
     await _tap(tester, _submit);
 
     expect(
-      find.text("That isn't a valid pairing code (not a Velvet pairing code)."),
+      find.text("That isn't a valid setup code (not a Velvet setup code)."),
       findsOneWidget,
     );
     expect(_codeField, findsOneWidget); // still on the code form
-    expect(engine.callsTo('redeem'), isEmpty);
+    expect(engine.callsTo('joinPoll'), isEmpty);
     expect(engine.callsTo('login'), isEmpty);
     expect(app.settings.mode, DeviceMode.welcome);
   });

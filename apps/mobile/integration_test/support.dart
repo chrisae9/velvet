@@ -2,15 +2,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:velvet/src/account/session_sync.dart';
 import 'package:velvet/src/account/signin.dart';
 import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/debug_sign_in.dart';
 import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/secret_store.dart';
 import 'package:velvet/src/state/settings.dart';
 
-/// The setup code `tool/e2e.sh` made with `velvet pair` (its server already
-/// the one the emulator reaches). Null when none was passed. A secret: never
+/// The setup code `tool/e2e.sh` made with `velvet pair`. Null when none was passed. A secret: never
 /// print it.
 ///
 /// It arrives base64url-encoded: on Windows `flutter` is a batch file, and
@@ -103,7 +104,11 @@ Future<DoneStep> signInWithCodeTo(
     secrets: secrets,
     deviceName: () async => e2eDeviceName,
   );
-  return answerSteps(() => s.redeemCode(code), s.continueWith, choice: choice);
+  return answerSteps(
+    () => redeemForE2e(s, code),
+    s.continueWith,
+    choice: choice,
+  );
 }
 
 /// One sync through the stored session, as the bridge reports it: for the
@@ -117,3 +122,7 @@ Future<SyncResultDto> syncStoredSession(
   expect(x, isNotNull, reason: 'this device is not signed in');
   return engine.syncSession(configOf(x!));
 }
+
+/// The setup [code] on [signIn]; the host (tool/e2e.sh) chooses the number.
+Future<SignInStep> redeemForE2e(SignIn signIn, String code) async =>
+    linkForE2e(signIn, code, await getApplicationSupportDirectory());

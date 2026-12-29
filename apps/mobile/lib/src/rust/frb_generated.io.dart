@@ -71,6 +71,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinModeDto dco_decode_box_autoadd_join_mode_dto(dynamic raw);
 
   @protected
+  LinkedDto dco_decode_box_autoadd_linked_dto(dynamic raw);
+
+  @protected
   ListKeyDto dco_decode_box_autoadd_list_key_dto(dynamic raw);
 
   @protected
@@ -137,9 +140,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FreqDto dco_decode_freq_dto(dynamic raw);
 
   @protected
-  GrantDto dco_decode_grant_dto(dynamic raw);
-
-  @protected
   HeadingDto dco_decode_heading_dto(dynamic raw);
 
   @protected
@@ -161,7 +161,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinModeDto dco_decode_join_mode_dto(dynamic raw);
 
   @protected
+  JoiningDto dco_decode_joining_dto(dynamic raw);
+
+  @protected
   KeyFoundDto dco_decode_key_found_dto(dynamic raw);
+
+  @protected
+  LinkStateDto dco_decode_link_state_dto(dynamic raw);
+
+  @protected
+  LinkedDto dco_decode_linked_dto(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -266,6 +275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinModeDto? dco_decode_opt_box_autoadd_join_mode_dto(dynamic raw);
 
   @protected
+  LinkedDto? dco_decode_opt_box_autoadd_linked_dto(dynamic raw);
+
+  @protected
   MonthlyByDto? dco_decode_opt_box_autoadd_monthly_by_dto(dynamic raw);
 
   @protected
@@ -291,9 +303,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String?>? dco_decode_opt_list_opt_String(dynamic raw);
-
-  @protected
-  PairCodeDto dco_decode_pair_code_dto(dynamic raw);
 
   @protected
   ParsedKeyDto dco_decode_parsed_key_dto(dynamic raw);
@@ -490,6 +499,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LinkedDto sse_decode_box_autoadd_linked_dto(SseDeserializer deserializer);
+
+  @protected
   ListKeyDto sse_decode_box_autoadd_list_key_dto(SseDeserializer deserializer);
 
   @protected
@@ -576,9 +588,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FreqDto sse_decode_freq_dto(SseDeserializer deserializer);
 
   @protected
-  GrantDto sse_decode_grant_dto(SseDeserializer deserializer);
-
-  @protected
   HeadingDto sse_decode_heading_dto(SseDeserializer deserializer);
 
   @protected
@@ -600,7 +609,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinModeDto sse_decode_join_mode_dto(SseDeserializer deserializer);
 
   @protected
+  JoiningDto sse_decode_joining_dto(SseDeserializer deserializer);
+
+  @protected
   KeyFoundDto sse_decode_key_found_dto(SseDeserializer deserializer);
+
+  @protected
+  LinkStateDto sse_decode_link_state_dto(SseDeserializer deserializer);
+
+  @protected
+  LinkedDto sse_decode_linked_dto(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -725,6 +743,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LinkedDto? sse_decode_opt_box_autoadd_linked_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MonthlyByDto? sse_decode_opt_box_autoadd_monthly_by_dto(
     SseDeserializer deserializer,
   );
@@ -760,9 +783,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String?>? sse_decode_opt_list_opt_String(SseDeserializer deserializer);
-
-  @protected
-  PairCodeDto sse_decode_pair_code_dto(SseDeserializer deserializer);
 
   @protected
   ParsedKeyDto sse_decode_parsed_key_dto(SseDeserializer deserializer);
@@ -984,6 +1004,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_linked_dto(
+    LinkedDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_list_key_dto(
     ListKeyDto self,
     SseSerializer serializer,
@@ -1095,9 +1121,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_freq_dto(FreqDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_grant_dto(GrantDto self, SseSerializer serializer);
-
-  @protected
   void sse_encode_heading_dto(HeadingDto self, SseSerializer serializer);
 
   @protected
@@ -1122,7 +1145,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_join_mode_dto(JoinModeDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_joining_dto(JoiningDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_key_found_dto(KeyFoundDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_link_state_dto(LinkStateDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_linked_dto(LinkedDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -1287,6 +1319,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_linked_dto(
+    LinkedDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_monthly_by_dto(
     MonthlyByDto? self,
     SseSerializer serializer,
@@ -1333,9 +1371,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<String?>? self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_pair_code_dto(PairCodeDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_parsed_key_dto(ParsedKeyDto self, SseSerializer serializer);
