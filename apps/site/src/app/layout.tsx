@@ -13,7 +13,7 @@ const description =
   "A simple to-do app for your phone and browser that works with Taskwarrior. End-to-end encrypted sync. Self-hosted in minutes. Open source.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://velvettasks.app"),
+  metadataBase: new URL("https://get.velvettasks.app"),
   title: "Velvet: your tasks, your server",
   description,
   openGraph: { title: "Velvet: your tasks, your server", description, type: "website" },

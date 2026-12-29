@@ -1,6 +1,6 @@
 # Velvet's website
 
-Next.js (App Router) with MUI, exported as static HTML. Nothing publishes it from here yet: https://velvettasks.app is still the older copy.
+Next.js (App Router) with MUI, exported as static HTML. Every push to main publishes it to https://get.velvettasks.app (GitHub Pages; the address is set in the repository settings).
 
 ```sh
 npm ci
