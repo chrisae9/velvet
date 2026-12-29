@@ -22,12 +22,12 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email, normalize_new_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// The oldest schema this build can bring up to date.
 const OLDEST_VERSION: i64 = 5;
 
-/// Schema version 5; [`BILLING_SCHEMA`] makes it 6. `accounts.uid` is a random UUID that stays the same across
+/// Schema version 5; [`BILLING_SCHEMA`] makes it 6, [`SECOND_STEP_SCHEMA`] 7. `accounts.uid` is a random UUID that stays the same across
 /// key rotations (unlike `client_id`). A registration belongs to a session and
 /// goes with it. `pending_purges` lists client ids whose rows still have to be
 /// deleted. `server_keys` holds the server's VAPID signing key.
@@ -159,6 +159,25 @@ const BILLING_SCHEMA: &str = "
     INSERT INTO new_email_tokens SELECT * FROM email_tokens;
     DROP TABLE email_tokens;
     ALTER TABLE new_email_tokens RENAME TO email_tokens;
+";
+
+/// Version 7: two-step sign-in (`second_step`). It is on while `secret` is
+/// set; `pending_secret` waits for its first code. A used recovery code is
+/// deleted.
+const SECOND_STEP_SCHEMA: &str = "
+    CREATE TABLE second_step (
+        account_id       INTEGER PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+        secret           BLOB,
+        -- The last 30-second step a code was used for: each works once.
+        last_step        INTEGER NOT NULL DEFAULT 0,
+        pending_secret   BLOB,
+        pending_until_ms INTEGER
+    );
+    CREATE TABLE recovery_codes (
+        account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        code_hash  TEXT NOT NULL,
+        PRIMARY KEY (account_id, code_hash)
+    );
 ";
 
 /// The key format every account is on (the only one since 0.5).
@@ -622,8 +641,11 @@ impl Db {
         if version == 0 {
             tx.execute_batch(SCHEMA)?;
         }
-        if version < SCHEMA_VERSION {
+        if version < 6 {
             tx.execute_batch(BILLING_SCHEMA)?;
+        }
+        if version < SCHEMA_VERSION {
+            tx.execute_batch(SECOND_STEP_SCHEMA)?;
             tx.execute(
                 "INSERT INTO schema_version (version) VALUES (?1)",
                 [SCHEMA_VERSION],
@@ -712,7 +734,7 @@ impl Db {
     }
 
     /// Runs `f` on the connection off the async runtime.
-    async fn run<T: Send + 'static>(
+    pub(super) async fn run<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {

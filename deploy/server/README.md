@@ -151,14 +151,19 @@ device, or a new `rotate/begin`, clears what it left.
 | ---------------------- | ----------------- | ---- |
 | `GET info`             | none              | `{signup, smtp, email_confirmation, version, push, vapid_public_key}`. `push` is always `true` on 0.7; a client that doesn't see it neither registers nor opens the stream. `vapid_public_key` is the server's VAPID public key (base64url, uncompressed P-256 point), which a device hands its push distributor. |
 | `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`, `400 email_invalid` (also for an address over 254 bytes). An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
-| `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. |
+| `POST login`           | none              | `{email, password, device_name, code?}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. With two-step sign-in on, and only after the right password: `401 second_step_required` without a `code` (the app's or a recovery code), `401 wrong_code`, and `429 too_many_codes` after 20 wrong app codes in a day (recovery codes still work). |
 | `POST logout`          | session           | Revokes the calling session: `204`. Its live connections are told to sync, then closed (no push: the caller asked for it). |
-| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format}`. `key_format` is always `2`. |
+| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, second_step}`. `key_format` is always `2`. |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
 | `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. `400 name_invalid`. |
 | `POST password`        | device + password | `{password, new_password, revoke?}` (session ids) → `204`: sets the password and revokes those sessions, all or nothing. |
 | `POST password/check`  | device + password | `{password}` → `204`: checks the password, nothing else. |
+| `GET second-step`      | device            | Two-step sign-in: `{app, recovery_codes}`, whether it is on and how many recovery codes are left. |
+| `POST second-step/app` | device + password | `{password}` → `{secret, uri}`: a new secret for an authenticator app (`uri` for its QR code). It counts once confirmed, within 15 minutes. |
+| `POST second-step/app/confirm` | device    | `{code}` → `{recovery_codes}`: turns it on, with ten recovery codes, or moves it to another app (`null`: the codes stay). `401 wrong_code`, `409 setup_expired`. |
+| `POST second-step/recovery-codes` | device + password | `{password}` → `{recovery_codes}`: ten new ones; the old stop working. `409 second_step_off`. |
+| `POST second-step/off` | device + password | `{password}` → `204`: turns it off. |
 | `POST verify`          | none              | `{token}` from a verification link → `204`. `400 token_invalid`. |
 | `POST verify/resend`   | session           | A new verification link if the address is still unconfirmed: `202`. |
 | `POST reset/request`   | none              | `{email}` → `202`, whether or not the address has an account; with SMTP, a confirmed address gets a reset link. `429 rate_limited` past `RATE_LOGIN_IP_PER_MIN` requests from one IP. |
@@ -254,6 +259,7 @@ docker compose exec velvet-server velvet-server admin <command>
 | ------- | ---- |
 | `create-user <email>` | Creates an account without a password and prints `Created <email>. Set-password link (valid 7 days): <WEB_URL>/#/reset?token=…`. You never choose or see the password; opening the link also confirms the address. |
 | `invite [--expires <days>]` | `SIGNUP=invite`: `Invite link (valid N days): <WEB_URL>/#/signup?invite=…`. `SIGNUP=open`: the plain signup link. `SIGNUP=closed`: an error. |
+| `second-step-off <email>` | Turns two-step sign-in off, for someone who lost their app and their recovery codes. Make sure it is them first: the password is then enough. |
 | `reset-link <email>` | `Reset link for <email> (valid 24 hours): …`, to pass on. |
 | `disable <email>`, `enable <email>` | A disabled account can't sign in or sync; its data stays. |
 | `delete <email> --yes` | Purges the account's sync data (and a pending rotation's), then deletes the account. Without `--yes` it changes nothing and exits 1 with an error asking for `--yes`. |

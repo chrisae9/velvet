@@ -43,7 +43,7 @@ use super::secret::{
     MAX_EMAIL_BYTES, check_name, check_password_rules, hash_password, normalize_email,
     normalize_new_email, verify_password,
 };
-use super::{pairing, rotation};
+use super::{pairing, rotation, second_step};
 use crate::billing;
 use crate::config::SignupMode;
 use crate::gate::json_response;
@@ -86,6 +86,14 @@ pub(crate) fn router(billing: bool) -> Router<Arc<AppState>> {
         .route("/tokens", post(tokens))
         .route("/password", post(password))
         .route("/password/check", post(password_check))
+        .route("/second-step", get(second_step::status))
+        .route("/second-step/app", post(second_step::app))
+        .route("/second-step/app/confirm", post(second_step::confirm))
+        .route(
+            "/second-step/recovery-codes",
+            post(second_step::recovery_codes),
+        )
+        .route("/second-step/off", post(second_step::off))
         .route("/verify", post(verify_email))
         .route("/verify/resend", post(resend))
         .route("/reset/request", post(reset_request))
@@ -138,6 +146,11 @@ fn message(code: &str) -> &'static str {
         "device_required" => "This needs a signed-in device, not a token.",
         "wrong_password" => "The password is wrong.",
         "wrong_credentials" => "The email address or password is wrong.",
+        "second_step_required" => "Enter the code from your authenticator app.",
+        "wrong_code" => "That code isn't right.",
+        "too_many_codes" => "Too many wrong codes. Use a recovery code, or try again tomorrow.",
+        "setup_expired" => "This setup has expired. Start again.",
+        "second_step_off" => "Two-step sign-in is off.",
         "account_disabled" => "This account is disabled.",
         "signup_closed" => "This server doesn't take signups.",
         "invite_invalid" => "The invite code is missing, used or expired.",
@@ -436,6 +449,13 @@ pub(crate) async fn device_caller(
     Ok(caller)
 }
 
+/// Counts a guess for the account with `email` (`RATE_LOGIN_PER_MIN`).
+pub(super) fn limit_login(state: &AppState, parts: &Parts, email: &str) -> Result<(), ApiError> {
+    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
+    let per_min = state.cfg.limits.rate_login_per_min;
+    limit(state, &format!("login:{ip}:{email}"), per_min, MINUTE)
+}
+
 /// Checks `password` against the account's: `401 wrong_password`. Guesses
 /// count like signing in (`RATE_LOGIN_PER_MIN`).
 pub(super) async fn check_password(
@@ -444,9 +464,7 @@ pub(super) async fn check_password(
     account: &Account,
     password: String,
 ) -> Result<(), ApiError> {
-    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
-    let key = format!("login:{ip}:{}", account.email);
-    limit(state, &key, state.cfg.limits.rate_login_per_min, MINUTE)?;
+    limit_login(state, parts, &account.email)?;
     if !verify(state, password, account.password_hash.clone()).await? {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_password"));
     }
@@ -618,6 +636,9 @@ struct LoginBody {
     email: String,
     password: String,
     device_name: String,
+    /// The second step ([`second_step`]): the app's code or a recovery code.
+    #[serde(default)]
+    code: Option<String>,
 }
 
 async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
@@ -637,12 +658,8 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
         limits.rate_login_ip_per_min,
         MINUTE,
     )?;
-    limit(
-        &state,
-        &format!("login:{ip}:{email}"),
-        limits.rate_login_per_min,
-        MINUTE,
-    )?;
+    let key = format!("login:{ip}:{email}");
+    limit(&state, &key, limits.rate_login_per_min, MINUTE)?;
     let account = state.db.account_by_email(&body.email).await?;
     // No account: verify against the dummy all the same.
     let phc = account
@@ -655,6 +672,13 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     };
     if account.disabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
+    }
+    // Only now: nobody without the password learns that there is a second step.
+    if let Err(e) = second_step::check(&state, &account, body.code.as_deref()).await {
+        if e.code == "second_step_required" {
+            state.limiter.uncount(&key); // no guess: the app asks for the code next
+        }
+        return Err(e);
     }
     device_session(&state, &account, &device_name, StatusCode::OK).await
 }
@@ -679,6 +703,7 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
         "uid": a.uid,
         "client_id": a.client_id,
         "key_format": a.key_format,
+        "second_step": state.db.has_second_step(a.id).await?,
     });
     if let Some(shown) = billing::shown(&state, a).await? {
         me["billing"] = shown;

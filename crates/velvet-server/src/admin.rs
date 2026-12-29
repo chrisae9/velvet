@@ -8,6 +8,8 @@
 //! - `invite [--expires <days>]`: an invite link (`SIGNUP=invite`), or the
 //!   signup link (`SIGNUP=open`).
 //! - `reset-link <email>`: a password reset link to pass on.
+//! - `second-step-off <email>`: turns two-step sign-in off, for someone who lost
+//!   their app and their recovery codes. Make sure it is them first.
 //! - `disable <email>`, `enable <email>`.
 //! - `delete <email> --yes`: purges the account's sync data, then deletes it.
 //!   Its subscription is cancelled first.
@@ -35,6 +37,7 @@ const USAGE: &str = "usage: velvet-server admin <command>
   create-user <email>
   invite [--expires <days>]
   reset-link <email>
+  second-step-off <email>
   disable <email>
   enable <email>
   delete <email> --yes
@@ -74,6 +77,10 @@ async fn command(args: &[String], cfg: &Config, out: &mut impl Write) -> Result<
         "reset-link" => {
             let a = Parsed::new(rest, &[], &[])?;
             reset_link(state, out, a.one_positional()?).await
+        }
+        "second-step-off" => {
+            let a = Parsed::new(rest, &[], &[])?;
+            second_step_off(state, out, a.one_positional()?).await
         }
         "disable" | "enable" => {
             let a = Parsed::new(rest, &[], &[])?;
@@ -295,6 +302,32 @@ async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
             .map(|(cell, w)| format!("{cell:<w$}"))
             .collect();
         say(out, line.join("  ").trim_end().to_string())?;
+    }
+    Ok(())
+}
+
+async fn second_step_off(
+    state: &AppState,
+    out: &mut impl Write,
+    email: &str,
+) -> Result<(), String> {
+    let account = find(state, email).await?;
+    let email = &account.email;
+    let was_on = state
+        .db
+        .remove_second_step(account.id)
+        .await
+        .map_err(failed)?;
+    if !was_on {
+        return say(out, format!("Two-step sign-in is already off for {email}."));
+    }
+    say(out, format!("Turned two-step sign-in off for {email}."))?;
+    // Waited for: this process ends right after.
+    if let Some(mailer) = &state.mailer {
+        let (subject, body) = mail::second_step_off();
+        if mailer.send(email, subject, &body).await.is_err() {
+            return say(out, "The email that tells them couldn't be sent.".into());
+        }
     }
     Ok(())
 }

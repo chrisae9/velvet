@@ -1106,7 +1106,14 @@ async fn without_billing_nothing_shows() {
     let (_, me) = call(&s, "GET", "me", token, Value::Null).await;
     assert_eq!(
         keys(me),
-        ["client_id", "email", "email_verified", "key_format", "uid"]
+        [
+            "client_id",
+            "email",
+            "email_verified",
+            "key_format",
+            "second_step",
+            "uid"
+        ]
     );
     // As any unknown path.
     let unknown = call(&s, "POST", "nothing", token, json!({})).await;
