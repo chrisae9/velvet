@@ -537,9 +537,11 @@ async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
 struct SignupBody {
     email: String,
     password: String,
-    /// An invite, or with `SIGNUP=closed` the code of a free link.
     #[serde(default)]
     invite: Option<String>,
+    /// From a free link. With `SIGNUP=closed` it lets someone in.
+    #[serde(default)]
+    free: Option<billing::FreeLink>,
     device_name: String,
 }
 
@@ -555,17 +557,17 @@ async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     limit(&state, &format!("signup:{ip}"), per_hour, HOUR)?;
     let body: SignupBody = read_json(body).await?;
     let code = body.invite.as_deref().filter(|c| !c.is_empty());
-    if mode == SignupMode::Closed && code.is_none() {
+    if mode == SignupMode::Closed && body.free.is_none() {
         return Err(closed());
     }
     normalize_new_email(&body.email)
         .map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
     password_rules(&state, &body.password)?;
     let device_name = check_name(&body.device_name)?;
-    // Closed: only the code of a free link lets someone in.
-    if mode == SignupMode::Closed {
-        billing::check_free_code(&state, code.unwrap_or_default()).await?;
-    }
+    let free = match body.free {
+        Some(free) => Some(billing::check_free_link(&state, free).await?),
+        None => None,
+    };
     // In invite mode the invite is used up in the same transaction as the
     // account (or the decoy), so a refused signup (`409 email_taken`) leaves
     // it unused. A missing or used one is refused before the address is
@@ -596,6 +598,9 @@ async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
         }
         Err(e) => return Err(e.into()),
     };
+    if let Some(free) = free {
+        state.db.add_free_signup(account.id, free).await?;
+    }
     send_verify_mail(&state, &account).await?;
     device_session(&state, &account, &device_name, StatusCode::CREATED).await
 }
@@ -966,8 +971,10 @@ async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResu
         .take_email_token(&body.token, EmailPurpose::Verify, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
-    let _writes = confirm_lock(&state, taken.account_id).await?;
+    let writes = confirm_lock(&state, taken.account_id).await?;
     state.db.set_verified(taken.account_id, true).await?;
+    drop(writes);
+    billing::start_free(&state, taken.account_id).await;
     no_content()
 }
 

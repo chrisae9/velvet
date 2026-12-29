@@ -329,6 +329,18 @@ pub struct Order {
     pub country: Option<String>,
 }
 
+/// What signing up through a free link says: the account gets a free
+/// subscription once its address is confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct FreeLink {
+    pub code: String,
+    /// What they agreed to, as they read it.
+    pub consent: String,
+    /// Where they live, if the plan lists countries.
+    pub country: Option<String>,
+}
+
 /// One entry of `GET sessions`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -555,10 +567,14 @@ impl<H: Http> AccountApi<H> {
         password: &str,
         device_name: &str,
         invite: Option<&str>,
+        free: Option<&FreeLink>,
     ) -> Result<SignedIn> {
         let mut body = json!({ "email": email, "password": password, "device_name": device_name });
         if let Some(invite) = invite {
             body["invite"] = json!(invite);
+        }
+        if let Some(free) = free {
+            body["free"] = json!(free);
         }
         signed_in(&self.send("POST", "signup", None, Some(body)).await?)
     }

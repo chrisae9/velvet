@@ -112,6 +112,7 @@ class _SignInFlowState extends State<SignInFlow> {
   late final _server = TextEditingController(text: widget.server ?? '');
   late final _email = TextEditingController(text: widget.email ?? '');
   final _password = TextEditingController();
+  final _repeated = TextEditingController();
   final _invite = TextEditingController();
   final _code = TextEditingController();
   final _secondCode = TextEditingController();
@@ -165,6 +166,7 @@ class _SignInFlowState extends State<SignInFlow> {
     _server.dispose();
     _email.dispose();
     _password.dispose();
+    _repeated.dispose();
     _invite.dispose();
     _code.dispose();
     _secondCode.dispose();
@@ -486,7 +488,11 @@ class _SignInFlowState extends State<SignInFlow> {
     final closed = known?.signup == 'closed';
     final email = _email.text.trim();
     final canSubmit =
-        !_busy && !closed && email.isNotEmpty && longEnough(_password.text);
+        !_busy &&
+        !closed &&
+        email.isNotEmpty &&
+        longEnough(_password.text) &&
+        _repeated.text == _password.text;
     return [
       _serverField,
       if (closed)
@@ -503,6 +509,13 @@ class _SignInFlowState extends State<SignInFlow> {
       _passwordField(true),
       const SizedBox(height: 8),
       StrengthMeter(password: _password.text, email: _email.text),
+      _gap,
+      RepeatPassword(
+        password: _password.text,
+        controller: _repeated,
+        enabled: !_busy,
+        onChanged: () => setState(() {}),
+      ),
       if (known?.signup == 'invite') ...[
         _gap,
         TextField(

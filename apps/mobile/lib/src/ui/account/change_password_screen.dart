@@ -45,6 +45,7 @@ class ChangePasswordScreen extends StatefulWidget {
 class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   final _current = TextEditingController();
   final _next = TextEditingController();
+  final _repeated = TextEditingController();
   List<SessionInfoDto>? _others;
   final Set<int> _kept = {};
   bool _busy = false;
@@ -74,6 +75,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   void dispose() {
     _current.dispose();
     _next.dispose();
+    _repeated.dispose();
     super.dispose();
   }
 
@@ -119,7 +121,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
         !_busy &&
         others != null &&
         _current.text.isNotEmpty &&
-        longEnough(_next.text);
+        longEnough(_next.text) &&
+        _repeated.text == _next.text;
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -162,6 +165,13 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
             ),
             const SizedBox(height: 8),
             StrengthMeter(password: _next.text, email: widget.email),
+            const SizedBox(height: 16),
+            RepeatPassword(
+              password: _next.text,
+              controller: _repeated,
+              enabled: !_busy,
+              onChanged: () => setState(() {}),
+            ),
             if (others != null && others.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text(

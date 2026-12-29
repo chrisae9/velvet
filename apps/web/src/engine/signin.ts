@@ -2,6 +2,7 @@
 // worker. Pure: the core and the settings come in as deps, so Vitest runs it. The session it gets is held here, in
 // memory, until every step succeeds; nothing is stored before, and on cancel or failure the session is revoked.
 
+import type { FreeLink } from "../core/generated/FreeLink";
 import type { JoinCheck } from "../core/generated/JoinCheck";
 import type { JoinMode } from "../core/generated/JoinMode";
 import type { Me } from "../core/generated/Me";
@@ -39,7 +40,7 @@ export type SignInDeps = {
   deviceName: string;
   normalizeServer(server: string): string;
   info(server: string): Promise<ServerInfo>;
-  signup(server: string, email: string, password: string, deviceName: string, invite: string | null): Promise<Signed>;
+  signup(server: string, email: string, password: string, deviceName: string, invite: string | null, free: FreeLink | null): Promise<Signed>;
   login(server: string, email: string, password: string, deviceName: string, second: Second): Promise<Signed>;
   link(code: string, deviceName: string): Promise<Joining>;
   logout(server: string, token: string): Promise<void>;
@@ -460,9 +461,9 @@ export function createSignIn(deps: SignInDeps) {
   }
 
   return {
-    signup(server: string, email: string, password: string, invite: string | null): Promise<SignInStep> {
+    signup(server: string, email: string, password: string, invite: string | null, free: FreeLink | null = null): Promise<SignInStep> {
       const srv = deps.normalizeServer(server);
-      return start(srv, email.trim(), true, () => deps.signup(srv, email.trim(), password, deps.deviceName, invite), null);
+      return start(srv, email.trim(), true, () => deps.signup(srv, email.trim(), password, deps.deviceName, invite, free), null);
     },
 
     login(server: string, email: string, password: string, second: Second = {}): Promise<SignInStep> {

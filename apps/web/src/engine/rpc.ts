@@ -10,6 +10,7 @@ import type { JoinMode } from "../core/generated/JoinMode";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import type { Me } from "../core/generated/Me";
 import type { NewPasskey } from "../core/generated/NewPasskey";
+import type { FreeLink } from "../core/generated/FreeLink";
 import type { Order } from "../core/generated/Order";
 import type { PasskeyAnswer } from "../core/generated/PasskeyAnswer";
 import type { Plan } from "../core/generated/Plan";
@@ -139,7 +140,7 @@ export type Request = { id: number } & (
   | { op: "serverInfo"; server: string }
   /** The account (resolves to an `AccountState`). */
   | { op: "account" }
-  | { op: "signup"; server: string; email: string; password: string; invite: string | null }
+  | { op: "signup"; server: string; email: string; password: string; invite: string | null; free?: FreeLink | null }
   /** `code`: once this failed with `second_step_required`, the authenticator app's or a recovery code. */
   | ({ op: "login"; server: string; email: string; password: string } & Second)
   /** What the account can sign in with after its password (resolves to a `SecondStepOptions`). `server`: null for this site's. */

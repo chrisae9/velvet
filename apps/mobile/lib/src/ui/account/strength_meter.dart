@@ -10,6 +10,59 @@ const minPassword = 8;
 /// Whether [password] is long enough to submit.
 bool longEnough(String password) => password.runes.length >= minPassword;
 
+/// A new password, once more. The form can go on when the two are the same.
+class RepeatPassword extends StatefulWidget {
+  const RepeatPassword({
+    super.key,
+    required this.password,
+    required this.controller,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String password;
+  final TextEditingController controller;
+  final bool enabled;
+  final VoidCallback onChanged;
+
+  @override
+  State<RepeatPassword> createState() => _RepeatPasswordState();
+}
+
+class _RepeatPasswordState extends State<RepeatPassword> {
+  bool _left = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = widget.controller.text;
+    // Said while typing only once it can't become the same any more.
+    final differs =
+        value.isNotEmpty &&
+        (!widget.password.startsWith(value) ||
+            (_left && value != widget.password));
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) => setState(() => _left = !focused),
+      child: TextField(
+        key: const ValueKey('repeat-password'),
+        controller: widget.controller,
+        enabled: widget.enabled,
+        obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        autofillHints: const [AutofillHints.newPassword],
+        onChanged: (_) => widget.onChanged(),
+        decoration: InputDecoration(
+          labelText: 'Repeat password',
+          border: const OutlineInputBorder(),
+          errorText: differs ? "The passwords don't match." : null,
+        ),
+      ),
+    );
+  }
+}
+
 /// The label of each score (0 and 1 are both "Weak"), as the web's.
 const _labels = ['Weak', 'Weak', 'Fair', 'Good', 'Strong'];
 

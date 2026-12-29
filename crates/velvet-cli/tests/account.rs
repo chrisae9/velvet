@@ -301,7 +301,7 @@ fn login_to_an_empty_recreated_account_uploads() {
     ok(b, &["sync"]);
     ok(b, &["add", "offline"]);
     block_on(api(&acct).delete_account(&acct.session, &acct.password)).unwrap();
-    let signed = block_on(api(&acct).signup(&acct.email, &acct.password, "x", None)).unwrap();
+    let signed = block_on(api(&acct).signup(&acct.email, &acct.password, "x", None, None)).unwrap();
     let out = login_ok(b, &srv.url, &acct.email, &[""], &["--add-local-tasks"]);
     let again = Account {
         session: signed.session,
@@ -332,7 +332,7 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
     // The account is deleted, and created again with the same email and
     // another key; a device puts a task in it.
     block_on(api(&acct).delete_account(&acct.session, &acct.password)).unwrap();
-    let signed = block_on(api(&acct).signup(&acct.email, &acct.password, "x", None)).unwrap();
+    let signed = block_on(api(&acct).signup(&acct.email, &acct.password, "x", None, None)).unwrap();
     assert_ne!(signed.client_id, acct.client_id);
     let again = Account {
         session: signed.session,

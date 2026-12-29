@@ -172,7 +172,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     deviceName: webDeviceName(self.navigator.userAgent),
     normalizeServer: (s) => VelvetWasm.normalizeServer(s),
     info: async (server) => JSON.parse(await VelvetWasm.accountInfo(server)) as ServerInfo,
-    signup: (server, email, password, name, invite) => newSession(VelvetWasm.signup(server, email, password, name, invite)),
+    signup: (server, email, password, name, invite, free) => newSession(VelvetWasm.signup(server, email, password, name, invite, free && JSON.stringify(free))),
     login: (server, email, password, name, second) => newSession(VelvetWasm.login(server, email, password, name, second.code, second.passkey && J(second.passkey))),
     link: async (code, name) => {
       const j = await DeviceJoiner.start(code, name);
@@ -651,7 +651,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return state;
       }
       case "signup":
-        return signInOp(() => signIn.signup(req.server, req.email, req.password, req.invite));
+        return signInOp(() => signIn.signup(req.server, req.email, req.password, req.invite, req.free));
       case "login":
         return signInOp(() => signIn.login(req.server, req.email, req.password, req));
       case "secondStepOptions":

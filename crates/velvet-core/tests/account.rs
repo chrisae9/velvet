@@ -48,7 +48,10 @@ async fn info_signup_login_me() {
     assert!(!info.version.is_empty());
 
     let email = email();
-    let up = api.signup(&email, PASSWORD, "laptop", None).await.unwrap();
+    let up = api
+        .signup(&email, PASSWORD, "laptop", None, None)
+        .await
+        .unwrap();
     assert_eq!(up.key_format, KeyFormat::Raw);
     let me = api.me(&up.session).await.unwrap();
     assert_eq!(me.email, email);
@@ -69,7 +72,9 @@ async fn wrong_password_and_unknown_email_are_the_same_error() {
     };
     let api = api(&server);
     let email = email();
-    api.signup(&email, PASSWORD, "laptop", None).await.unwrap();
+    api.signup(&email, PASSWORD, "laptop", None, None)
+        .await
+        .unwrap();
     let wrong = code(api.login(&email, "not the password", "x", None).await);
     let unknown = code(api.login("nobody@example.test", PASSWORD, "x", None).await);
     assert_eq!((wrong.0, wrong.1.as_str()), (401, "wrong_credentials"));

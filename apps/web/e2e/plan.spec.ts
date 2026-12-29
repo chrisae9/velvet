@@ -341,42 +341,58 @@ test("a device signed in to another account meanwhile orders nothing", async ({ 
   expect(sent.checkout).toHaveLength(0);
 });
 
-test("a new person makes an account from a free link and goes on once the address is confirmed", async ({ freshPage: page }) => {
-  const sent = await open(page);
-  const email = `t-${randomUUID()}@example.test`;
-  await go(page, "#/free/FRIENDS-26");
-  await button(page, "Create account").click();
-  await page.getByRole("textbox", { name: "Email" }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
-  await button(page, "Create account").click();
-  await page.getByRole("button", { name: /saved|continue/i }).last().waitFor();
-  await page.getByRole("checkbox").check().catch(() => {});
-  await page.getByRole("button", { name: /saved|continue/i }).last().click();
-  await expect(page.getByText("Confirm your email to start syncing.")).toBeVisible();
-  await button(page, "Continue").click();
-  await expect(page.getByText("Open the link we emailed you, then continue here.")).toBeVisible();
-  await button(page, "Continue").click();
-  await expect(page.getByText("Your email isn't confirmed yet.")).toBeVisible();
-  accounts("UPDATE accounts SET email_verified = 1 WHERE email = ?", email);
-  await button(page, "Continue").click();
-  await liveIn(page, "United States");
-  await page.getByRole("checkbox").check();
-  await button(page, "Continue").click();
-  await page.waitForURL(STRIPE);
-  expect(sent.checkout).toEqual([expect.objectContaining({ code: "FRIENDS-26" })]);
-});
+/** Checking a free link's code needs Stripe: the server is asked without it. What was sent for it. */
+async function withoutStripe(page: Page): Promise<unknown[]> {
+  const sent: unknown[] = [];
+  await page.route("**/account/api/signup", async (r) => {
+    const { free, ...body } = r.request().postDataJSON() as { free?: unknown };
+    sent.push(free);
+    await r.fulfill({ response: await r.fetch({ url: `${server.url}/account/api/signup`, postData: body }) });
+  });
+  return sent;
+}
 
-test("before the launch, a free link still makes an account", async ({ freshPage: page }) => {
+for (const closed of [false, true])
+  test(`a free link makes an account that syncs for free once the address is confirmed${closed ? ", before the launch too" : ""}`, async ({ freshPage: page }) => {
+    await open(page, closed);
+    const sent = await withoutStripe(page);
+    const email = `t-${randomUUID()}@example.test`;
+    await go(page, "#/free/FRIENDS-26");
+    const create = button(page, "Create account");
+    await page.getByRole("textbox", { name: "Email" }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await page.getByLabel("Repeat password").fill(TEST_PASSWORD);
+    await expect(page.getByLabel("Invite code")).toHaveCount(0);
+    await expect(page.getByLabel("Server")).toHaveCount(0);
+    await expect(page.getByText("Free. No card needed.")).toBeVisible();
+    await page.getByRole("checkbox").check();
+    await expect(create).toBeDisabled();
+    await liveIn(page, "Somewhere else");
+    await expect(page.getByRole("link", { name: "self-host Velvet" })).toBeVisible();
+    await expect(create).toBeDisabled();
+    await liveIn(page, "United States");
+    await create.click();
+    await page.getByRole("checkbox", { name: "I've saved them" }).check();
+    expect(sent).toEqual([{ code: "FRIENDS-26", consent: "Free. No card needed. Start now. I agree to the terms and refund policy.", country: "US" }]);
+    await button(page, "Continue").click();
+    await expect(page.getByText("Confirm your email to start syncing.")).toBeVisible();
+    await button(page, "Continue").click();
+    await expect(page.getByText("Open the link we emailed you, then continue here.")).toBeVisible();
+    await button(page, "Continue").click();
+    await expect(page.getByText("Your email isn't confirmed yet.")).toBeVisible();
+    // The emailed link was opened: the server makes the subscription.
+    accounts("UPDATE accounts SET email_verified = 1 WHERE email = ?", email);
+    subscribe(email, "active", 30);
+    await button(page, "Continue").click();
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await expect(page.getByText("Open the link we emailed you, then continue here.")).toHaveCount(0);
+  });
+
+test("someone with an account signs in from a free link", async ({ freshPage: page }) => {
   await open(page, true);
   await go(page, "#/free/FRIENDS-26");
-  await button(page, "Create account").click();
-  await page.getByRole("textbox", { name: "Email" }).fill(`t-${randomUUID()}@example.test`);
-  await page.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
-  await expect(page.getByLabel("Invite code")).toHaveCount(0);
-  const request = page.waitForRequest("**/account/api/signup");
-  await button(page, "Create account").click();
-  expect((await request).postDataJSON()).toMatchObject({ invite: "FRIENDS-26" });
-  await page.getByRole("button", { name: /saved|continue/i }).last().waitFor();
+  await button(page, "Sign in instead").click();
+  await expect(page.getByRole("heading", { name: "Sign in to continue" })).toBeVisible();
 });
 
 test("before the launch, everyone else reads that it is coming soon", async ({ freshPage: page }) => {

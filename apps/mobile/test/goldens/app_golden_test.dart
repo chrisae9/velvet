@@ -25,6 +25,8 @@ void main() {
       'me@example.com',
     );
     await t.enterText(find.byKey(const ValueKey('signin-password')), password);
+    final repeat = find.byKey(const ValueKey('repeat-password'));
+    if (repeat.evaluate().isNotEmpty) await t.enterText(repeat, password);
     FocusManager.instance.primaryFocus?.unfocus();
     await t.pumpAndSettle();
   }

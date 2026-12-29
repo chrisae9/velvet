@@ -9,7 +9,7 @@ use futures::lock::Mutex;
 use serde::Deserialize;
 use serde_json::json;
 use velvet_core::VelvetError;
-use velvet_core::account::{AccountApi, Order, SignedIn, TokenExpiry};
+use velvet_core::account::{AccountApi, FreeLink, Order, SignedIn, TokenExpiry};
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key, parse_raw};
 use velvet_core::link_device::{Joiner, Linker};
 use velvet_core::linking::{LinkCode, Linked};
@@ -115,16 +115,28 @@ impl VelvetWasm {
     }
 
     /// `{token, client_id, key_format}` of a new account's device session.
+    /// `free_json`: a `FreeLink`.
     pub async fn signup(
         server: String,
         email: String,
         password: String,
         device_name: String,
         invite: Option<String>,
+        free_json: Option<String>,
     ) -> Res<String> {
         let api = server_api(&server)?;
+        let free: Option<FreeLink> = match free_json {
+            Some(json) => Some(parse("free link", &json)?),
+            None => None,
+        };
         let s = api
-            .signup(&email, &password, &device_name, invite.as_deref())
+            .signup(
+                &email,
+                &password,
+                &device_name,
+                invite.as_deref(),
+                free.as_ref(),
+            )
             .await
             .map_err(js_err)?;
         Ok(signed_in(s))

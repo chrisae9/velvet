@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Box, Typography } from "@mui/material";
+import { Box, TextField, Typography } from "@mui/material";
 import type { Strength } from "../engine/rpc";
 import { useEngine } from "../state/EngineProvider";
 
@@ -8,6 +8,30 @@ export const MIN_PASSWORD = 8;
 
 /** Whether `password` is long enough to submit. */
 export const longEnough = (password: string): boolean => [...password].length >= MIN_PASSWORD;
+
+/** A new password, once more. The form can go on when the two are the same. */
+export function RepeatPassword({ password, value, onChange, disabled }: { password: string; value: string; onChange(value: string): void; disabled: boolean }) {
+  // Said while typing only once it can't become the same any more.
+  const wrong = !password.startsWith(value);
+  const [left, setLeft] = useState(false);
+  const differs = value !== "" && (wrong || (left && value !== password));
+  return (
+    <TextField
+      label="Repeat password"
+      type="password"
+      autoComplete="new-password"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onFocus={() => setLeft(false)}
+      onBlur={() => setLeft(true)}
+      error={differs}
+      helperText={differs && "The passwords don't match."}
+      fullWidth
+      size="small"
+      disabled={disabled}
+    />
+  );
+}
 
 const LEVELS = [
   { label: "Weak", color: "error.main" },
