@@ -8,7 +8,7 @@ import { useEngine } from "../state/EngineProvider";
 import { BillingPage } from "../billing/BillingPage";
 import { CancelPage, WithdrawPage } from "../billing/WithoutSignIn";
 import { SignInFlow } from "./SignInFlow";
-import { StrengthMeter, longEnough } from "./StrengthMeter";
+import { RepeatPassword, StrengthMeter, longEnough } from "./StrengthMeter";
 
 const INVALID = "This link is invalid or has expired.";
 
@@ -94,6 +94,7 @@ function VerifyPage({ token, onLeave }: { token: string; onLeave(): void }) {
 function ResetPage({ token, onLeave }: { token: string; onLeave(): void }) {
   const engine = useEngine();
   const [password, setPassword] = useState("");
+  const [repeated, setRepeated] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,12 +135,13 @@ function ResetPage({ token, onLeave }: { token: string; onLeave(): void }) {
       >
         <TextField label="New password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} fullWidth size="small" autoFocus disabled={busy} />
         <StrengthMeter password={password} email="" />
+        <RepeatPassword password={password} value={repeated} onChange={setRepeated} disabled={busy} />
         {error && <Alert severity="error">{error}</Alert>}
         <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
           <Button onClick={onLeave} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" variant="contained" disabled={!engine || busy || !longEnough(password)}>
+          <Button type="submit" variant="contained" disabled={!engine || busy || !longEnough(password) || repeated !== password}>
             Set password
           </Button>
         </Box>

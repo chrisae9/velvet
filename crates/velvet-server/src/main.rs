@@ -54,17 +54,13 @@ async fn serve() -> ExitCode {
     };
     let listen = cfg.listen.clone();
     let prefix = cfg.prefix.clone();
-    let service = match VelvetServer::new(cfg) {
+    let service = match open(cfg) {
         Ok(s) => s,
         Err(e) => {
             error!("{e}");
             return ExitCode::FAILURE;
         }
     };
-    if let Err(e) = service.check_billing_start() {
-        error!("{e}");
-        return ExitCode::FAILURE;
-    }
     let listener = match tokio::net::TcpListener::bind(&listen).await {
         Ok(l) => l,
         Err(e) => {
@@ -93,6 +89,18 @@ async fn serve() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The server, without billing if that can't be switched on yet: sync goes on.
+fn open(mut cfg: Config) -> Result<VelvetServer, String> {
+    let service = VelvetServer::new(cfg.clone())?;
+    let Some(why) = service.check_billing_start()? else {
+        return Ok(service);
+    };
+    error!("{why}");
+    drop(service);
+    cfg.stripe = None;
+    VelvetServer::new(cfg)
 }
 
 /// `LOG_LEVEL`: error, warn, info (default), debug or trace. To stdout, or

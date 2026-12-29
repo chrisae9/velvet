@@ -479,6 +479,7 @@ test("a key replacement without Taskwarrior says nothing of it, and a password c
   secrets.push(next);
   await change.getByLabel("Current password").fill(TEST_PASSWORD);
   await change.getByLabel("New password").fill(next);
+  await change.getByLabel("Repeat password").fill(next);
   await expect(change.getByRole("checkbox", { name: /^Taskwarrior \(token\)/ })).toBeChecked();
   await change.getByRole("button", { name: "Change" }).click();
   await expect(change).toBeHidden();

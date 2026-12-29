@@ -22,7 +22,7 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email, normalize_new_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// The oldest schema this build can bring up to date.
 const OLDEST_VERSION: i64 = 5;
@@ -212,6 +212,17 @@ const PAIRING_SCHEMA: &str = "
     UPDATE sessions SET scopes = TRIM(REPLACE(' ' || scopes || ' ', ' pair ', ' '));
 ";
 
+/// Schema version 10. A sign-up through a free link, until its subscription is
+/// made: once the address is confirmed (`billing::start_free`).
+const FREE_SIGNUP_SCHEMA: &str = "
+    CREATE TABLE free_signups (
+        account_id INTEGER PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+        promotion  TEXT NOT NULL,
+        consent    TEXT NOT NULL,
+        agreed_ms  INTEGER NOT NULL
+    );
+";
+
 /// The key format every account is on (the only one since 0.5).
 pub const KEY_FORMAT: u8 = 2;
 
@@ -281,6 +292,17 @@ impl std::fmt::Debug for Account {
             .field("data_deleted_ms", &self.data_deleted_ms)
             .finish()
     }
+}
+
+/// What someone who signed up through a free link gets once their address is
+/// confirmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FreeSignup {
+    /// Stripe's id of the link's promotion code.
+    pub promotion: String,
+    /// What they agreed to, as they read it.
+    pub consent: String,
+    pub agreed_ms: i64,
 }
 
 /// An account with its sessions' count and latest use (the operator's
@@ -681,8 +703,11 @@ impl Db {
         if version < 8 {
             tx.execute_batch(PASSKEY_SCHEMA)?;
         }
-        if version < SCHEMA_VERSION {
+        if version < 9 {
             tx.execute_batch(PAIRING_SCHEMA)?;
+        }
+        if version < SCHEMA_VERSION {
+            tx.execute_batch(FREE_SIGNUP_SCHEMA)?;
             tx.execute(
                 "INSERT INTO schema_version (version) VALUES (?1)",
                 [SCHEMA_VERSION],
@@ -938,6 +963,56 @@ impl Db {
             )?;
             tx.commit()?;
             Ok(true)
+        })
+        .await
+    }
+
+    pub(crate) async fn add_free_signup(&self, account: i64, free: FreeSignup) -> Result<()> {
+        self.run(move |conn| {
+            conn.execute(
+                "INSERT INTO free_signups (account_id, promotion, consent, agreed_ms)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![account, free.promotion, free.consent, free.agreed_ms],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub(crate) async fn free_signup(&self, account: i64) -> Result<Option<FreeSignup>> {
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT promotion, consent, agreed_ms FROM free_signups WHERE account_id = ?1",
+                    [account],
+                    |r| {
+                        Ok(FreeSignup {
+                            promotion: r.get(0)?,
+                            consent: r.get(1)?,
+                            agreed_ms: r.get(2)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    pub(crate) async fn delete_free_signup(&self, account: i64) -> Result<()> {
+        self.run(move |conn| {
+            conn.execute("DELETE FROM free_signups WHERE account_id = ?1", [account])?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The accounts that still wait for their free subscription. Those who agreed before `before_ms` are given up on.
+    pub(crate) async fn waiting_free_signups(&self, before_ms: i64) -> Result<Vec<i64>> {
+        self.run(move |conn| {
+            conn.execute("DELETE FROM free_signups WHERE agreed_ms < ?1", [before_ms])?;
+            let mut waiting = conn.prepare("SELECT account_id FROM free_signups")?;
+            let ids = waiting.query_map([], |r| r.get(0))?;
+            Ok(ids.collect::<rusqlite::Result<Vec<i64>>>()?)
         })
         .await
     }
@@ -2382,6 +2457,12 @@ mod tests {
         db.begin_rotation(a.id, client(10), s.id, NOW)
             .await
             .unwrap();
+        let free = FreeSignup {
+            promotion: "promo_1".into(),
+            consent: "I agree.".into(),
+            agreed_ms: NOW,
+        };
+        db.add_free_signup(a.id, free).await.unwrap();
 
         assert!(db.delete_account(a.id).await.unwrap());
         assert!(!db.delete_account(a.id).await.unwrap());
@@ -2397,6 +2478,7 @@ mod tests {
                 "email_tokens",
                 "pairings",
                 "rotations",
+                "free_signups",
             ]
             .iter()
             .map(|t| {
@@ -2408,7 +2490,7 @@ mod tests {
         .await
         .unwrap();
         // Bo's device session is all that's left.
-        assert_eq!(counts, vec![1, 0, 0, 0, 0]);
+        assert_eq!(counts, vec![1, 0, 0, 0, 0, 0]);
         assert!(db.session_by_token(&kept, NOW).await.unwrap().is_some());
         // The address is free again.
         account(&db, "ana@example.com", 3).await;

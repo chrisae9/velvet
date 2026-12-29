@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, Button, Checkbox, CircularProgress, FormControl, FormControlLabel, InputLabel, Link, MenuItem, Radio, RadioGroup, Select, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, FormControlLabel, Link, Radio, RadioGroup, TextField, Typography } from "@mui/material";
 import { ResendEmail } from "../account/AccountDialog";
 import { passwordErrorText } from "../account/PasswordPrompt";
 import { CodeForm, needsCode } from "../account/CodeForm";
@@ -12,23 +12,14 @@ import { ownSyncUrl } from "../lib/server";
 import { OnboardingCard } from "../onboarding/Welcome";
 import { useEngine } from "../state/EngineProvider";
 import { type Subscriber, SubscriptionStatus, usePlan, useStripePage } from "./Subscription";
-import { CANCEL, COMING_SOON, ELSEWHERE, ENCRYPTED, FREE, HEADING, type Interval, NOT_THERE, NO_SALES, NO_STRIPE, SELF_HOST, WHERE, WITHDRAW, choiceText, consentText, countryName, isRunning, offerText } from "./text";
+import { Agree, Country, NotThere, isSold } from "./Terms";
+import { CANCEL, COMING_SOON, ENCRYPTED, FREE, HEADING, type Interval, NO_SALES, NO_STRIPE, WITHDRAW, choiceText, consentText, isRunning, offerText } from "./text";
 
 /** How often, and how many times, the account is read again after Stripe's page: Stripe tells the server a moment later. */
 const RECHECK_MS = 2000;
 const RECHECKS = 15;
 
 const codeOf = (e: unknown) => (e instanceof EngineError ? e.code : undefined);
-
-const NotThere = () => (
-  <>
-    {NOT_THERE}
-    <Link href={SELF_HOST} target="_blank" rel="noopener">
-      self-host Velvet
-    </Link>
-    .
-  </>
-);
 
 function errorText(e: unknown): ReactNode {
   switch (codeOf(e)) {
@@ -178,7 +169,7 @@ export function BillingPage({ back, code, mode, onLeave }: { back: boolean; code
   } else if (who === null || plan === null) {
     body = <CircularProgress size={24} aria-label="Loading" />;
   } else if (who === "none") {
-    body = <SignIn back={back} code={code} canCreate={mode === "welcome" || mode === "local"} onSignedIn={signedInHere} onCreated={() => void read()} onLeave={leave} />;
+    body = <SignIn back={back} code={code} plan={plan} canCreate={mode === "welcome" || mode === "local"} onSignedIn={signedInHere} onCreated={() => void read()} onLeave={leave} />;
   } else if (who === "unconfirmed") {
     body = <Unconfirmed onRetry={read} onLeave={leave} />;
   } else if (billing === undefined) {
@@ -233,6 +224,7 @@ const Email = ({ email }: { email: string }) => (
 function SignIn({
   back,
   code,
+  plan,
   canCreate,
   onSignedIn,
   onCreated,
@@ -240,13 +232,17 @@ function SignIn({
 }: {
   back: boolean;
   code: string | null;
+  plan: Plan;
   canCreate: boolean;
   onSignedIn(s: BillingSession): void;
   onCreated(): void;
   onLeave(): void;
 }) {
   const engine = useEngine();
-  const [creating, setCreating] = useState(false);
+  // Null until chosen. A free link is mostly for new people; `canCreate` can come late, and goes once there is an account.
+  const [chosen, setCreating] = useState<boolean | null>(null);
+  const creating = chosen ?? (code !== null && canCreate);
+  if (chosen === null && creating) setCreating(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -270,7 +266,7 @@ function SignIn({
       stale = true;
     };
   }, [engine]);
-  if (creating) return <SignInFlow start="create" freeCode={code} onDone={onCreated} onBack={() => setCreating(false)} />;
+  if (creating) return <SignInFlow start="create" free={code === null ? null : { code, plan }} onDone={onCreated} onBack={() => setCreating(false)} />;
   const submit = async (second: Second = {}) => {
     if (!engine) return;
     setBusy(true);
@@ -373,15 +369,7 @@ function PlanForm({ of, plan, code, onStale, onLeave }: { of: Subscriber; plan: 
   });
   const kind = code !== null ? "free" : of.me.billing?.trial_used || plan.trial_days === 0 ? "paid" : "trial";
   const offer = offerText(plan, interval, kind, now);
-  const sold = plan.countries === null || plan.countries.includes(country);
-  const link = (text: string, href: string | null) =>
-    href === null ? (
-      text
-    ) : (
-      <Link href={href} target="_blank" rel="noopener">
-        {text}
-      </Link>
-    );
+  const sold = isSold(plan, country);
   const submit = (today: number) => {
     // Open since yesterday: the dates have moved, so they agree again.
     if (consentText(offerText(plan, interval, kind, today)) !== consentText(offer)) {
@@ -402,24 +390,7 @@ function PlanForm({ of, plan, code, onStale, onLeave }: { of: Subscriber; plan: 
       sx={{ display: "flex", flexDirection: "column", gap: 2 }}
     >
       <Typography color="text.secondary">{ENCRYPTED}</Typography>
-      {plan.countries !== null && (
-        <FormControl size="small" fullWidth>
-          <InputLabel id="billing-country">{WHERE}</InputLabel>
-          <Select labelId="billing-country" label={WHERE} value={country} onChange={(e) => setCountry(e.target.value)}>
-            {plan.countries.map((c) => (
-              <MenuItem key={c} value={c}>
-                {countryName(c)}
-              </MenuItem>
-            ))}
-            <MenuItem value="other">{ELSEWHERE}</MenuItem>
-          </Select>
-        </FormControl>
-      )}
-      {!sold && country !== "" && (
-        <Alert severity="info">
-          <NotThere />
-        </Alert>
-      )}
+      <Country plan={plan} value={country} onChange={setCountry} />
       {sold && (
         <>
           {kind !== "free" && (
@@ -442,15 +413,7 @@ function PlanForm({ of, plan, code, onStale, onLeave }: { of: Subscriber; plan: 
               <Typography key={t}>{t}</Typography>
             ))}
           </Box>
-          <FormControlLabel
-            control={<Checkbox checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />}
-            label={
-              <>
-                {offer.agree}
-                {link("terms", plan.terms)} and {link("refund policy", plan.refund_policy)}.
-              </>
-            }
-          />
+          <Agree offer={offer} plan={plan} checked={agreed} onChange={setAgreed} />
         </>
       )}
       {error !== null && <Alert severity="error">{errorText(error)}</Alert>}

@@ -29,7 +29,7 @@ use crate::AppState;
 use crate::accounts::api::{
     ApiError, ApiResult, client_ip, device_caller, limit, read_json, read_json_or_default,
 };
-use crate::accounts::db::{Account, Billing, DbError, EmailPurpose};
+use crate::accounts::db::{Account, Billing, DbError, EmailPurpose, FreeSignup};
 use crate::accounts::secret::normalize_new_email;
 use crate::config::StripeConfig;
 use crate::gate::json_response;
@@ -391,11 +391,23 @@ pub(crate) fn stage(state: &AppState, account: &Account) -> Stage {
     }
 }
 
-/// The sweeper's part: the daily check, then the emails and deletions that are due.
+/// The sweeper's part: the free subscriptions that are still to be made, the
+/// daily check, then the emails and deletions that are due.
 pub(crate) async fn sweep(state: &AppState) {
     let Some(service) = &state.billing else {
         return;
     };
+    // An address can be confirmed until then.
+    let kept = state.cfg.limits.unconfirmed.as_millis() as i64 + DAY_MS;
+    let waiting = state.db.waiting_free_signups(state.now_ms() - kept).await;
+    match waiting {
+        Ok(waiting) => {
+            for account in waiting {
+                make_free(state, account).await;
+            }
+        }
+        Err(e) => warn!(error = %e, "billing: listing the free sign-ups failed"),
+    }
     if let Err(e) = refresh_due(state, service, state.now_ms() - DAY_MS).await {
         return warn!(error = %e, "billing: the daily check stopped; it goes on next hour");
     }
@@ -679,10 +691,80 @@ async fn free_code(service: &Service, code: &str) -> Result<String, ApiError> {
     Ok(id.to_string())
 }
 
-/// Whether `code`, from a free link, can still be used: `404 code_invalid` if
-/// not. With `SIGNUP=closed` it is what lets someone make an account.
-pub(crate) async fn check_free_code(state: &AppState, code: &str) -> Result<(), ApiError> {
-    free_code(service(state)?, code).await.map(drop)
+/// What a sign-up through a free link says.
+#[derive(Deserialize)]
+pub(crate) struct FreeLink {
+    code: String,
+    /// As in [`CheckoutBody`].
+    consent: String,
+    country: Option<String>,
+}
+
+/// Refuses what [`checkout`] refuses too: no consent, a country it isn't sold
+/// in, a code that can't be used.
+pub(crate) async fn check_free_link(
+    state: &AppState,
+    link: FreeLink,
+) -> Result<FreeSignup, ApiError> {
+    let service = service(state)?;
+    check_terms(service, &link.consent, link.country.as_deref())?;
+    Ok(FreeSignup {
+        promotion: free_code(service, &link.code).await?,
+        consent: link.consent,
+        agreed_ms: state.now_ms(),
+    })
+}
+
+fn check_terms(service: &Service, consent: &str, country: Option<&str>) -> Result<(), ApiError> {
+    if consent.trim().is_empty() || consent.chars().count() > MAX_CONSENT {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
+    }
+    if let Some(sold_in) = &service.cfg.countries
+        && !country.is_some_and(|c| sold_in.iter().any(|s| s == c))
+    {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "country_unavailable"));
+    }
+    Ok(())
+}
+
+/// Makes the free subscription `account` signed up for, if it did and doesn't
+/// have it yet. Someone is waiting: after 10 seconds it goes on without them.
+pub(crate) async fn start_free(state: &Arc<AppState>, account: i64) {
+    let state = state.clone();
+    let making = tokio::spawn(async move { make_free(&state, account).await });
+    let _ = tokio::time::timeout(Duration::from_secs(10), making).await;
+}
+
+/// The address must be confirmed. After a failure the sweeper tries again.
+async fn make_free(state: &AppState, account: i64) {
+    if let Err(e) = try_make_free(state, account).await {
+        warn!(account, error = %e, "billing: a free subscription wasn't made; it goes on next hour");
+    }
+}
+
+async fn try_make_free(state: &AppState, account: i64) -> Result<(), String> {
+    let failed = |e: DbError| e.to_string();
+    let Some(service) = &state.billing else {
+        return Ok(());
+    };
+    let Some(free) = state.db.free_signup(account).await.map_err(failed)? else {
+        return Ok(());
+    };
+    let Some(account) = state.db.account_by_id(account).await.map_err(failed)? else {
+        return Ok(());
+    };
+    if !account.email_verified {
+        return Ok(());
+    }
+    let agreed_at = text::iso_time(free.agreed_ms);
+    let with = [
+        ("discounts[0][promotion_code]", free.promotion.as_str()),
+        ("metadata[velvet_consent]", &free.consent),
+        ("metadata[velvet_consent_at]", &agreed_at),
+    ];
+    give(state, service, &account, &with).await?;
+    let done = state.db.delete_free_signup(account.id).await;
+    done.map_err(failed)
 }
 
 /// The account's Stripe customer, made if it has none. Under the account's lock.
@@ -723,10 +805,21 @@ pub(crate) async fn comp(
     service: &Service,
     account: &Account,
 ) -> Result<Comped, String> {
-    let failed = |e: Failed| e.to_string();
     let set = "Set STRIPE_FREE_COUPON to a coupon of 100% off, forever.";
     let coupon = free_coupon(service).await.map_err(|e| e.to_string())?;
-    let coupon = coupon.ok_or(set)?;
+    let with = [("discounts[0][coupon]", coupon.ok_or(set)?)];
+    give(state, service, account, &with).await
+}
+
+/// Makes `account` a subscription, `with` a discount that makes it free, unless
+/// it has one.
+async fn give(
+    state: &AppState,
+    service: &Service,
+    account: &Account,
+    with: &[(&str, &str)],
+) -> Result<Comped, String> {
+    let failed = |e: Failed| e.to_string();
     let locked = lock(state, service, account).await;
     let (_guard, account) = locked
         .map_err(|e| e.to_string())?
@@ -753,11 +846,11 @@ pub(crate) async fn comp(
             false => Comped::Pays,
         });
     }
-    let form = [
+    let mut form = vec![
         ("customer", customer.as_str()),
         ("items[0][price]", &service.cfg.price_month),
-        ("discounts[0][coupon]", coupon),
     ];
+    form.extend(with);
     let made = service.client.post("subscriptions", &form).await;
     made.map_err(|e| e.to_string())?;
     // The running server may have opened one meanwhile.
@@ -822,7 +915,7 @@ async fn link_customer(
 /// for a new subscription, with a free trial if the account never had one.
 /// `409 already_subscribed` while one is running. The consent goes into
 /// the subscription's metadata in Stripe, as proof that outlives the account;
-/// Velvet keeps no copy.
+/// Velvet keeps no copy (but see [`FreeSignup`], until it is there).
 /// With `code`, from a free link, it is free for good and asks for no card; `404
 /// code_invalid` if the code can't be used. `403 country_unavailable` unless
 /// `country` is one of `BILLING_COUNTRIES`, if that is set.
@@ -839,14 +932,7 @@ pub(crate) async fn checkout(
         code,
         country,
     } = read_json(body).await?;
-    if consent.trim().is_empty() || consent.chars().count() > MAX_CONSENT {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
-    }
-    if let Some(sold_in) = &service.cfg.countries
-        && !country.is_some_and(|c| sold_in.contains(&c))
-    {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "country_unavailable"));
-    }
+    check_terms(service, &consent, country.as_deref())?;
     let promotion = match &code {
         Some(code) => Some(free_code(service, code).await?),
         None => None,

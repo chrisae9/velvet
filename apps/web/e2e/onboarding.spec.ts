@@ -41,6 +41,7 @@ async function accountWithTask(page: Page): Promise<{ email: string; password: s
 async function fillCreate(page: Page, email: string, password: string) {
   await page.getByRole("textbox", { name: "Email" }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel("Repeat password").fill(password);
 }
 
 /** Welcome → Create account, filled and submitted; waits for the words. */
@@ -176,7 +177,19 @@ test("under 8 characters can't submit", async ({ freshPage: page }) => {
   await expect(page.getByRole("button", { name: "Create account" })).toBeDisabled();
   await page.getByLabel("Password", { exact: true }).fill("abc12345");
   await expect(page.getByText("At least 8 characters.")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Create account" })).toBeEnabled();
+  // Not the same yet: said once the field is left.
+  const create = page.getByRole("button", { name: "Create account" });
+  const differ = page.getByText("The passwords don't match.");
+  await expect(create).toBeDisabled();
+  await expect(differ).toBeVisible();
+  await page.getByLabel("Repeat password").fill("abc123");
+  await expect(differ).toHaveCount(0);
+  await page.getByLabel("Email").focus();
+  await expect(differ).toBeVisible();
+  await expect(create).toBeDisabled();
+  await page.getByLabel("Repeat password").fill("abc12345");
+  await expect(differ).toHaveCount(0);
+  await expect(create).toBeEnabled();
 });
 
 test("key field is masked until Show key", async ({ freshPage: a }) => {

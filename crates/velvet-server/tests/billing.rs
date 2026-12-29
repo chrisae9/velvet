@@ -111,7 +111,14 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
         }
         "POST subscriptions" => {
             assert_eq!(form["items[0][price]"], "price_month");
-            let sub = free(now_ms() + 30 * DAY_MS, &form["discounts[0][coupon]"]);
+            let coupon = match form.get("discounts[0][promotion_code]") {
+                Some(promo) => {
+                    assert_eq!(promo, "promo_1");
+                    "free1"
+                }
+                None => &form["discounts[0][coupon]"],
+            };
+            let sub = free(now_ms() + 30 * DAY_MS, coupon);
             s.subscriptions.push(sub.clone());
             sub
         }
@@ -1720,26 +1727,153 @@ async fn with_signup_closed_only_a_free_link_lets_people_in() {
     let email = "friend@example.com";
     let signup = async |code: Value| {
         let body =
-            json!({ "email": email, "password": PASSWORD, "device_name": "phone", "invite": code });
+            json!({ "email": email, "password": PASSWORD, "device_name": "phone", "free": code });
         let (status, body) = call(&b.server, "POST", "signup", None, body).await;
         (status, body["error"].clone())
     };
     let made = async || b.server.db.account_by_email(email).await.unwrap().is_some();
     assert_eq!(signup(Value::Null).await, (403, json!("signup_closed")));
     assert!(b.calls().is_empty());
+    let link = |code: &str| json!({ "code": code, "consent": "I agree." });
     for code in ["NOPE", "HALF"] {
-        assert_eq!(signup(json!(code)).await, (404, json!("code_invalid")));
+        assert_eq!(signup(link(code)).await, (404, json!("code_invalid")));
     }
     // Without Stripe's answer nobody gets in.
     b.down(Some(500));
     assert_eq!(
-        signup(json!("FRIENDS")).await,
+        signup(link("FRIENDS")).await,
         (502, json!("billing_unavailable"))
     );
     b.down(None);
     assert!(!made().await);
-    assert_eq!(signup(json!("FRIENDS")).await.0, 201);
+    assert_eq!(signup(link("FRIENDS")).await.0, 201);
     assert!(made().await);
+}
+
+impl Billed {
+    /// Signs up through the free link; the account and its token.
+    async fn free_signup(&self) -> (Account, String) {
+        let code = ("FRIENDS".into(), "free1".into());
+        self.stripe.lock().unwrap().codes.extend([code]);
+        let email = format!("{}@example.com", Uuid::new_v4());
+        let free = json!({ "code": "FRIENDS", "consent": "I agree.", "country": "US" });
+        let body =
+            json!({ "email": email, "password": PASSWORD, "device_name": "phone", "free": free });
+        let (status, made) = call(&self.server, "POST", "signup", None, body).await;
+        assert_eq!(status, 201, "{made}");
+        let account = self.server.db.account_by_email(&email).await.unwrap();
+        (
+            account.unwrap(),
+            made["token"].as_str().unwrap().to_string(),
+        )
+    }
+
+    /// Opens the emailed link.
+    async fn confirm(&self, account: &Account) {
+        let expires = now_ms() + DAY_MS;
+        let token = self
+            .server
+            .db
+            .create_email_token(account.id, EmailPurpose::Verify, expires, now_ms())
+            .await
+            .unwrap();
+        let (status, _) = call(
+            &self.server,
+            "POST",
+            "verify",
+            None,
+            json!({ "token": token.1 }),
+        )
+        .await;
+        assert_eq!(status, 204);
+    }
+
+    /// The forms of the subscriptions made since the last time.
+    fn made(&self) -> Vec<HashMap<String, String>> {
+        let made = |(call, form)| (call == "POST subscriptions").then_some(form);
+        self.calls().into_iter().filter_map(made).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_sign_up_through_a_free_link_syncs_once_the_address_is_confirmed() {
+    let b = billed_as(SignupMode::Closed, |c| {
+        c.countries = Some(vec!["US".into()])
+    })
+    .await;
+    let (account, token) = b.free_signup().await;
+    // Someone else's address gets nothing.
+    b.server.service.sweep().await;
+    assert!(b.made().is_empty());
+    b.confirm(&account).await;
+    let made = b.made();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0]["discounts[0][promotion_code]"], "promo_1");
+    assert_eq!(made[0]["metadata[velvet_consent]"], "I agree.");
+    assert!(made[0].contains_key("metadata[velvet_consent_at]"));
+    let me = b.me(&token).await;
+    assert_eq!((&me["sync"], &me["free"]), (&json!("on"), &json!(true)));
+    // Made once.
+    b.server.service.sweep().await;
+    assert!(b.made().is_empty());
+}
+
+#[tokio::test]
+async fn a_free_sign_up_stripe_missed_is_made_up_for() {
+    let b = billed_as(SignupMode::Closed, |_| {}).await;
+    let (account, token) = b.free_signup().await;
+    b.down(Some(500));
+    b.confirm(&account).await;
+    b.server.service.sweep().await;
+    assert_eq!(b.me(&token).await["sync"], "never");
+    b.down(None);
+    b.made();
+    b.server.service.sweep().await;
+    assert_eq!(b.made().len(), 1);
+    assert_eq!(b.me(&token).await["sync"], "on");
+}
+
+#[tokio::test]
+async fn a_free_sign_up_with_a_taken_address_gives_nothing() {
+    let b = billed_as(SignupMode::Closed, |_| {}).await;
+    let (account, token) = b.free_signup().await;
+    b.confirm(&account).await;
+    b.set(vec![]);
+    b.made();
+    let free = json!({ "code": "FRIENDS", "consent": "I agree." });
+    let body = json!({ "email": account.email, "password": PASSWORD, "device_name": "phone", "free": free });
+    let (status, _) = call(&b.server, "POST", "signup", None, body).await;
+    assert_eq!(status, 201);
+    b.server.service.sweep().await;
+    assert!(b.made().is_empty());
+    assert_eq!(b.me(&token).await["free"], true);
+}
+
+#[tokio::test]
+async fn a_free_sign_up_says_what_checkout_asks() {
+    let b = billed_as(SignupMode::Closed, |c| {
+        c.countries = Some(vec!["US".into()])
+    })
+    .await;
+    let codes = |b: &Billed| {
+        b.stripe
+            .lock()
+            .unwrap()
+            .codes
+            .insert("FRIENDS".into(), "free1".into())
+    };
+    codes(&b);
+    for (consent, country, want) in [
+        ("", json!("US"), (400, "bad_request")),
+        ("I agree.", Value::Null, (403, "country_unavailable")),
+        ("I agree.", json!("DE"), (403, "country_unavailable")),
+    ] {
+        let free = json!({ "code": "FRIENDS", "consent": consent, "country": country });
+        let body = json!({ "email": "a@example.com", "password": PASSWORD, "device_name": "phone", "free": free });
+        let (status, body) = call(&b.server, "POST", "signup", None, body).await;
+        assert_eq!((status, body["error"].as_str().unwrap()), want);
+    }
+    assert!(b.calls().is_empty());
 }
 
 #[tokio::test]
@@ -1827,25 +1961,26 @@ async fn billing_starts_only_when_nobody_would_stop_syncing() {
         }
         VelvetServer::new(cfg).unwrap()
     };
-    assert!(server(false, false).check_billing_start().is_ok());
+    let refused = |on, anyway| server(on, anyway).check_billing_start().unwrap();
+    assert_eq!(refused(false, false), None);
     let db =
         velvet_server::accounts::db::Db::open(&dir.path().join("velvet-server.sqlite3")).unwrap();
     db.create_account("ana@example.com", "x", Uuid::new_v4(), now_ms())
         .await
         .unwrap();
     for _ in 0..2 {
-        let err = server(true, false).check_billing_start().unwrap_err();
+        let why = refused(true, false).unwrap();
         assert!(
-            err.contains("stop syncing: 1.") && err.contains("admin comp"),
-            "{err}"
+            why.contains("stop syncing: 1.") && why.contains("admin comp"),
+            "{why}"
         );
     }
-    assert!(server(true, true).check_billing_start().is_ok());
+    assert_eq!(refused(true, true), None);
     // On from here: new accounts without a subscription are normal.
-    assert!(server(true, false).check_billing_start().is_ok());
+    assert_eq!(refused(true, false), None);
     // Off and on again asks again.
-    assert!(server(false, false).check_billing_start().is_ok());
-    assert!(server(true, false).check_billing_start().is_err());
+    assert_eq!(refused(false, false), None);
+    assert!(refused(true, false).is_some());
 }
 
 #[tokio::test]
@@ -1931,16 +2066,16 @@ async fn after_billing_was_off_a_deletion_needs_a_new_email() {
         TestServer::start_built(l.b.dir.path(), tweak, build).await
     };
     let off = start(false, false).await;
-    off.service.check_billing_start().unwrap();
+    assert_eq!(off.service.check_billing_start().unwrap(), None);
     l.b.clock.advance(DAY * 100);
     let up = add_version(&off.s(&l.token), l.account.client_id, l.last).await;
     assert_eq!(up.status(), 200);
 
     // It would stop syncing, so the switch is refused.
     let refused = start(true, false).await.service.check_billing_start();
-    assert!(refused.unwrap_err().contains("stop syncing: 1."));
+    assert!(refused.unwrap().unwrap().contains("stop syncing: 1."));
     let on = start(true, true).await;
-    on.service.check_billing_start().unwrap();
+    assert_eq!(on.service.check_billing_start().unwrap(), None);
     let before = l.subjects().len();
     on.service.sweep().await;
     assert!(l.kept());
