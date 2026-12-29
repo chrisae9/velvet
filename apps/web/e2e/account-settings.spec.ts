@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, DeviceMode, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, asAnotherAccounts, expect, forgetLastVersion, freePort, openApp, purgeSyncData, readSetting, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
+import { TEST_PASSWORD, asAnotherAccounts, expect, forgetLastVersion, freePort, link, openApp, purgeSyncData, readSetting, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
 const NEW_PASSWORD = "another long password for this test";
@@ -76,12 +76,9 @@ async function openAccount(page: Page): Promise<Locator> {
 
 /** A second device on `a`'s account, set up with a pairing code. */
 async function pairedDevice(a: Page): Promise<Page> {
-  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
-  secrets.push(code);
   const b = await newPage(a.context().browser()!);
   await openApp(b, { paired: false });
-  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
-  expect(step.step).toBe("done");
+  secrets.push(await link(a, b));
   await b.getByTestId("list-card").first().waitFor();
   return b;
 }

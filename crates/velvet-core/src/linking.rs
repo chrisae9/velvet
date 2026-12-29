@@ -212,10 +212,11 @@ pub struct Offer {
 
 impl Offer {
     /// `None` if `message` wasn't made with `code`: the pairing is of no use
-    /// any more.
+    /// any more. Once per pairing: the wrong numbers are drawn anew.
     pub fn read(code: &LinkCode, message: &str) -> Option<Offer> {
         let mut noise = code.noise(false);
         let Hello { device_name } = read(&mut noise, message)?;
+        let device_name = one_line(&device_name);
         let choices = choices(number(&noise));
         Some(Offer {
             noise,
@@ -224,7 +225,8 @@ impl Offer {
         })
     }
 
-    /// The new device's own words: whoever has the code can say anything.
+    /// The new device's own words: whoever has the code can say anything. One
+    /// line that the server takes as a name.
     pub fn device_name(&self) -> &str {
         &self.device_name
     }
@@ -250,6 +252,25 @@ impl Offer {
                 email: linked.email.clone(),
             },
         ))
+    }
+}
+
+/// `name` as one line of at most 100 characters, without what turns text
+/// around or hides it.
+fn one_line(name: &str) -> String {
+    let plain = |c: char| {
+        !(c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'))
+    };
+    let name: String = name
+        .chars()
+        .map(|c| if plain(c) { c } else { ' ' })
+        .collect();
+    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = name.chars().take(100).collect();
+    match name.trim() {
+        "" => "Unnamed device".into(),
+        n => n.into(),
     }
 }
 
@@ -283,6 +304,14 @@ mod tests {
             client_id: Uuid::new_v4(),
             email: "ann@example.com".into(),
         }
+    }
+
+    #[test]
+    fn a_devices_name_is_one_plain_line() {
+        assert_eq!(one_line(" Chrome,\n\nWindows "), "Chrome, Windows");
+        assert_eq!(one_line("a\u{202e}b\u{200b}"), "a b");
+        assert_eq!(one_line("\n\u{feff}"), "Unnamed device");
+        assert_eq!(one_line(&"é".repeat(300)).chars().count(), 100);
     }
 
     #[test]

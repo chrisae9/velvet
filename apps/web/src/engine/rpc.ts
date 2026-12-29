@@ -59,8 +59,15 @@ export type AccountState = {
   pendingKey: boolean;
 } | null;
 
+/** How often each side of a device being linked asks. */
+export const LINK_POLL_MS = 2000;
+
 /** Where a sign-in stands: every sign-in op resolves with the next step. */
 export type SignInStep =
+  /** Set up with a code: `number` is chosen on the other device; `signInWait` says when it was. */
+  | { step: "number"; number: number }
+  /** The other device agreed: `signInLinked` goes on. */
+  | { step: "linked" }
   /**
    * This device's tasks last synced with another account (`other`: its email, null when unknown); `email` is the
    * account being signed in to. `signInContinue` takes `add_local` or `remove_local`; back or cancel drops the sign-in.
@@ -137,8 +144,11 @@ export type Request = { id: number } & (
   | ({ op: "login"; server: string; email: string; password: string } & Second)
   /** What the account can sign in with after its password (resolves to a `SecondStepOptions`). `server`: null for this site's. */
   | { op: "secondStepOptions"; server: string | null; email: string; password: string }
-  /** A pairing code. */
+  /** A setup code: resolves to the `number` step. */
   | { op: "redeemCode"; code: string }
+  /** At the `number` step, every `LINK_POLL_MS`: that step again, or `linked`. */
+  | { op: "signInWait" }
+  | { op: "signInLinked" }
   /** At the `key` step: 24 words or the raw key. */
   | { op: "signInKey"; key: string }
   | { op: "signInContinue"; choice: "words_saved" | "add_local" | "remove_local" | JoinMode }
@@ -191,8 +201,13 @@ export type Request = { id: number } & (
   /** `server`: null for this site's. */
   | { op: "resetRequest"; server: string | null; email: string }
   | { op: "resetConfirm"; token: string; password: string }
-  /** A pairing code for another device (resolves to `{code, expiresMs}`). */
+  /** A setup code for another device (resolves to `{code}`); it ends the one before. */
   | { op: "pairCode" }
+  /** How far the setup code `code` got: a `LinkState`, asked every `LINK_POLL_MS`. An error ends it. */
+  | { op: "pairPoll"; code: string }
+  /** The number chosen; the wrong one ends it. */
+  | { op: "pairChoose"; code: string; number: number }
+  | { op: "pairDeny"; code: string }
   /** Replaces the account's encryption key (resolves to a `RotateOutcome`). */
   | { op: "rotateKey"; password: string }
   /**

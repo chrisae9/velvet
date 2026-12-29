@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use velvet_core::account::{AccountApi, ReqwestHttp, TokenExpiry};
 use velvet_core::engine::{Command, Engine, EngineConfig};
 use velvet_core::key::KeyFormat;
-use velvet_core::pairing::PairCode;
+use velvet_core::link_device::{Joiner, LinkState, Linker};
+use velvet_core::linking::{LinkCode, Linked};
 use velvet_core::sync::{ServerUrl, Session};
 use velvet_core::test_support::{Account, VelvetServer, spawn_velvet_server};
 use velvet_core::{ListKey, NewTask, TaskStatus, VelvetError};
@@ -167,21 +168,82 @@ async fn sessions_list_and_revoke() {
     assert_eq!((status, c.as_str()), (404, "not_found"));
 }
 
+/// `account`'s setup code, and a new device that has used it.
+async fn linking(
+    server: &VelvetServer,
+    account: &Account,
+) -> (Linker<ReqwestHttp>, Joiner<ReqwestHttp>) {
+    let mut old = Linker::start(api(server), account.session.clone())
+        .await
+        .unwrap();
+    assert_eq!(old.poll().await.unwrap(), LinkState::Open);
+    let code = LinkCode::parse(&old.code()).unwrap();
+    let mut new = Joiner::start(api(server), &code, "Chrome,\nWindows")
+        .await
+        .unwrap();
+    assert!(new.poll().await.unwrap().is_none());
+    (old, new)
+}
+
+fn linked(account: &Account) -> Linked {
+    Linked {
+        key: account.key.clone(),
+        key_format: account.format,
+        client_id: account.client_id,
+        email: "ana@example.com".into(),
+    }
+}
+
 #[tokio::test]
-async fn pair_and_redeem_once() {
+async fn a_wrong_number_or_a_no_links_nothing() {
     let Some(server) = spawn_velvet_server() else {
         return;
     };
     let account = Account::new(&server).await;
-    let api = api(&server);
-    let grant = api.pair(&account.session).await.unwrap();
-    assert!(grant.expires_ms > 0);
-    let paired = api.redeem(&grant.grant, "phone").await.unwrap();
-    assert_eq!(paired.client_id, account.client_id);
-    assert_eq!(paired.key_format, KeyFormat::Raw);
-    api.me(&paired.session).await.unwrap();
-    let (status, c, _) = code(api.redeem(&grant.grant, "tablet").await);
-    assert_eq!((status, c.as_str()), (400, "grant_invalid"));
+    let (mut old, mut new) = linking(&server, &account).await;
+    let LinkState::Asks { numbers, .. } = old.poll().await.unwrap() else {
+        panic!("it should ask");
+    };
+    // Asked again, the numbers stay.
+    assert!(
+        matches!(old.poll().await.unwrap(), LinkState::Asks { numbers: n, .. } if n == numbers)
+    );
+    let wrong = numbers.into_iter().find(|n| *n != new.number()).unwrap();
+    let (_, c, _) = code(old.choose(wrong, &linked(&account)).await);
+    assert_eq!(c, "wrong_number");
+    assert_eq!(code(new.poll().await).1, "pairing_denied");
+    assert_eq!(code(old.poll().await).1, "pairing_denied");
+
+    let (old, mut new) = linking(&server, &account).await;
+    old.deny().await.unwrap();
+    assert_eq!(code(new.poll().await).1, "pairing_denied");
+    // The code is used up.
+    let used = LinkCode::parse(&old.code()).unwrap();
+    let again = Joiner::start(api(&server), &used, "phone").await;
+    assert_eq!(code(again.map(|_| ())).1, "pairing_used");
+}
+
+/// The key that comes over must be the one for the session that does.
+#[tokio::test]
+async fn a_key_of_other_data_is_not_taken() {
+    let Some(server) = spawn_velvet_server() else {
+        return;
+    };
+    let account = Account::new(&server).await;
+    let (mut old, new) = linking(&server, &account).await;
+    old.poll().await.unwrap();
+    let other = Linked {
+        client_id: uuid::Uuid::new_v4(),
+        ..linked(&account)
+    };
+    assert_eq!(
+        code(old.choose(new.number(), &other).await).1,
+        "key_changed"
+    );
+    assert_eq!(
+        api(&server).sessions(&account.session).await.unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -371,8 +433,7 @@ fn titles(e: &Engine) -> BTreeSet<String> {
         .collect()
 }
 
-/// A new device set up with a pairing code syncs: the code's key decrypts
-/// A's tasks on B.
+/// A linked device syncs: the key it got decrypts A's tasks on B.
 #[tokio::test]
 async fn a_paired_device_syncs() {
     let Some(server) = spawn_velvet_server() else {
@@ -383,26 +444,22 @@ async fn a_paired_device_syncs() {
     add(&ea, "from a").await;
     assert!(ea.sync(a.config(false)).await.unwrap().sent);
 
-    let api = api(&server);
-    let grant = api.pair(&a.session).await.unwrap();
-    let link = PairCode::pair_link(&a.server, &grant.grant, &a.key);
-    let PairCode::Pair {
-        server: url,
-        grant,
-        key,
-    } = PairCode::parse(&link).unwrap();
-    let paired = AccountApi::new(url.clone(), ReqwestHttp::new().unwrap())
-        .redeem(&grant, "phone")
-        .await
-        .unwrap();
-    assert_eq!(paired.client_id, a.client_id);
-    assert_eq!(paired.key_format, KeyFormat::Raw);
+    let (mut old, mut new) = linking(&server, &a).await;
+    let LinkState::Asks { device_name, .. } = old.poll().await.unwrap() else {
+        panic!("it should ask");
+    };
+    assert_eq!(device_name, "Chrome, Windows");
+    old.choose(new.number(), &linked(&a)).await.unwrap();
+    assert_eq!(old.poll().await.unwrap(), LinkState::Linking);
+    let (signed, got) = new.poll().await.unwrap().expect("linked");
+    assert_eq!(old.poll().await.unwrap(), LinkState::Linked);
+    assert_eq!(got, linked(&a));
     let b = Account {
-        server: url,
-        session: paired.session,
-        client_id: paired.client_id,
-        key,
-        format: paired.key_format,
+        server: new.server().clone(),
+        session: signed.session,
+        client_id: signed.client_id,
+        key: got.key,
+        format: signed.key_format,
         ..a.clone()
     };
     let eb = device().await;

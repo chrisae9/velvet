@@ -421,30 +421,32 @@ fn login_keeps_another_accounts_pending_key() {
     assert_eq!(account_json(a)["email"], other.email);
 }
 
-/// A pairing code pasted at the key prompt points to `velvet join`, and the
-/// code (it holds a key) is never echoed.
+/// A setup code pasted at the key prompt points to `velvet join`, and the
+/// code (it holds a secret) is never echoed.
 #[test]
-fn pairing_code_at_the_key_prompt_points_to_join() {
+fn setup_code_at_the_key_prompt_points_to_join() {
     let Some(srv) = spawn_velvet_server() else {
         return;
     };
     let acct = new_account(&srv);
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
-    let raw = EncryptionKey::generate().to_raw();
-    remember_secret(&raw);
-    let code = format!("VELVETTASKS://pair?server=https%3A%2F%2Fa.example&grant=g123&key={raw}");
-    let out = login(a, &srv.url, &acct.email, &[&code], &[]);
+    let code = "VELVETTASKS://pair?v=2&server=https%3A%2F%2Fa.example&id=g123&psk=s456";
+    let out = login(a, &srv.url, &acct.email, &[code], &[]);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
-        out.stderr.contains("this is a pairing code")
+        out.stderr.contains("this is a setup code")
             && out.stderr.contains("Run `velvet join <code>` instead."),
         "{}",
         out.all()
     );
     assert!(out.stderr.contains("invalid key:"), "{}", out.all());
     assert!(!out.stderr.contains("invalid input:"), "{}", out.all());
-    assert!(!out.all().contains("g123"), "{}", out.all());
+    assert!(
+        !out.all().contains("g123") && !out.all().contains("s456"),
+        "{}",
+        out.all()
+    );
     assert!(!a.join("account.json").exists());
 }
 
@@ -1041,7 +1043,6 @@ fn device_without_account_file_after_a_rotation_is_offered_rejoin() {
 // key show and rotate, delete.
 
 const STRONG: &str = "vX9#qL2!mZ7$wR4@tK8%";
-const PAIR_WARNING: &str = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
 const NOT_SIGNED_IN: &str = "Not signed in. Run `velvet login`.";
 
 /// A CLI device signed in to a new account whose key it generated: the dir,
@@ -1083,9 +1084,78 @@ fn signed_out(a: &Account) -> bool {
     )
 }
 
+/// `velvet <args>`, running: its output comes line by line.
+struct Running {
+    child: std::process::Child,
+    out: std::io::BufReader<std::process::ChildStdout>,
+    err: std::io::BufReader<std::process::ChildStderr>,
+}
+
+impl Running {
+    fn start(data: &Path, args: &[&str]) -> Running {
+        use std::process::{Command, Stdio};
+        let mut cmd = Command::new(assert_cmd::cargo::cargo_bin("velvet"));
+        for v in ENV {
+            cmd.env_remove(v);
+        }
+        let mut child = cmd
+            .arg("--data")
+            .arg(data)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Running {
+            out: std::io::BufReader::new(child.stdout.take().unwrap()),
+            err: std::io::BufReader::new(child.stderr.take().unwrap()),
+            child,
+        }
+    }
+
+    fn line(from: &mut impl std::io::BufRead) -> String {
+        let mut s = String::new();
+        from.read_line(&mut s).unwrap();
+        s.trim().to_string()
+    }
+
+    fn type_line(&mut self, text: &str) {
+        use std::io::Write;
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{text}").unwrap();
+    }
+
+    /// Its exit code and the rest of its output.
+    fn end(mut self) -> (i32, String) {
+        use std::io::Read;
+        drop(self.child.stdin.take());
+        let mut rest = String::new();
+        self.out.read_to_string(&mut rest).unwrap();
+        self.err.read_to_string(&mut rest).unwrap();
+        (self.child.wait().unwrap().code().unwrap(), rest)
+    }
+}
+
+/// `velvet pair` in `a`, and `velvet join` with its code in `b`: the code and
+/// the number `b` shows.
+fn linking(a: &Path, b: &Path) -> (Running, Running, String, String) {
+    let mut old = Running::start(a, &["pair"]);
+    let code = Running::line(&mut old.out);
+    assert!(code.starts_with("velvettasks://pair?v=2&"), "{code}");
+    let mut new = Running::start(b, &["join", "--device-name", "paired"]);
+    new.type_line(&code);
+    let number = loop {
+        let l = Running::line(&mut new.err);
+        if let Some((_, rest)) = l.split_once("Choose ") {
+            break rest.split(' ').next().unwrap().to_string();
+        }
+    };
+    (old, new, code, number)
+}
+
 #[test]
-fn pair_code_sets_up_a_second_cli_device() {
-    use velvet_core::pairing::PairCode;
+fn a_setup_code_links_a_second_cli_device() {
     let Some(srv) = spawn_velvet_server() else {
         return;
     };
@@ -1094,42 +1164,28 @@ fn pair_code_sets_up_a_second_cli_device() {
     ok(a, &["add", "from a"]);
     ok(a, &["sync"]);
     let raw = raw_of(&words);
-    let out = run_allowing(a, &["pair"], "", &[], &[&raw]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(out.all().contains(PAIR_WARNING), "{}", out.all());
-    let code = out
-        .stdout
-        .lines()
-        .find(|l| l.starts_with("velvettasks://pair?"))
-        .expect("the code")
-        .trim()
-        .to_string();
-    assert_eq!(out.all().matches(&code).count(), 1, "shown once");
-    let PairCode::Pair { server, grant, key } = PairCode::parse(&code).unwrap();
-    assert_eq!(server.as_str(), srv.url);
-    assert_eq!(key.to_raw(), raw);
-    assert_eq!(out.all().matches(&grant).count(), 1);
-    remember_secret(&grant);
 
-    // B redeems it: no password, no key typed.
+    // No password, no key typed; the code doesn't hold the key.
     let b = tempfile::tempdir().unwrap();
     let b = b.path();
-    let out = run(
-        b,
-        &["join", "--device-name", "paired"],
-        &format!("{code}\n"),
-    );
-    assert_eq!(out.code, 0, "{}", out.all());
+    let (mut old, new, code, number) = linking(a, b);
+    assert!(!code.contains(&raw));
+    old.type_line("maybe"); // asked again
+    old.type_line(&number);
+    let (status, said) = old.end();
+    assert_eq!(status, 0, "{said}");
     assert!(
-        out.stdout.contains(&format!(
-            "Signed in as {} on {}.",
-            acct.email,
-            host(&srv.url)
-        )),
-        "{}",
-        out.all()
+        said.contains("Link this device?")
+            && said.contains("paired wants to join your account.")
+            && said.contains("Device linked."),
+        "{said}"
     );
-    assert!(!out.all().contains(&code) && !out.all().contains(&words));
+    assert!(!said.contains(&raw) && !said.contains(&words));
+    let (status, said) = new.end();
+    assert_eq!(status, 0, "{said}");
+    let want = format!("Signed in as {} on {}.", acct.email, host(&srv.url));
+    assert!(said.contains(&want), "{said}");
+    assert!(!said.contains(&code) && !said.contains(&raw) && !said.contains(&words));
     assert_eq!(cli_titles(b), ["from a"]);
     assert_eq!(account_json(b)["email"], acct.email);
     let names: Vec<String> = block_on(api(&acct).sessions(&acct.session))
@@ -1147,17 +1203,38 @@ fn pair_code_sets_up_a_second_cli_device() {
     let c = tempfile::tempdir().unwrap();
     let c = c.path();
     let err = fail_in(c, &["join"], &format!("{code}\n"));
-    assert!(err.contains("pairing code"), "{err}");
+    assert!(err.contains("Another device used this code."), "{err}");
     assert!(!c.join("session.token").exists());
-    // A key isn't a pairing code.
+    // A key isn't a setup code.
     let err = fail_in(c, &["join"], &format!("{words}\n"));
     assert!(
         err.contains(
-            "Use `velvet login` with a key, or paste a pairing code from another device's Settings."
+            "Use `velvet login` with a key, or paste a setup code from another device's Settings."
         ),
         "{err}"
     );
     assert!(!err.contains(&words));
+}
+
+#[test]
+fn a_no_links_nothing() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (a, _, _) = cli_device(&srv);
+    let b = tempfile::tempdir().unwrap();
+    let (mut old, new, _, _) = linking(a.path(), b.path());
+    old.type_line("n");
+    let (status, said) = old.end();
+    assert_eq!(status, 1, "{said}");
+    assert!(said.contains("The device wasn't linked."), "{said}");
+    let (status, said) = new.end();
+    assert_eq!(status, 1, "{said}");
+    assert!(
+        said.contains("Your other device didn't link this one."),
+        "{said}"
+    );
+    assert!(!b.path().join("session.token").exists());
 }
 
 #[test]
@@ -1373,28 +1450,9 @@ fn token_create_prints_once_and_syncs_with_velvet_token() {
     assert_eq!(entry["kind"], "token");
     assert_eq!(entry["scopes"], serde_json::json!(["sync"]));
 
-    // `pair` is as strong as a device: said first.
-    let out = run(
-        a,
-        &[
-            "token",
-            "create",
-            "pairer",
-            "--scope",
-            "pair",
-            "--expires",
-            "30",
-        ],
-        "",
-    );
-    assert_eq!(out.code, 0, "{}", out.all());
-    remember_secret(out.stdout.lines().next().unwrap());
-    assert!(
-        out.all()
-            .contains("A token with `pair` can set up devices, which is as strong as a device."),
-        "{}",
-        out.all()
-    );
+    // Tokens can't link devices.
+    let err = fail(a, &["token", "create", "x", "--scope", "pair"]);
+    assert!(err.contains("unknown scope"), "{err}");
 
     // Removed: the token is signed out.
     let tid = entry["id"].as_i64().unwrap().to_string();

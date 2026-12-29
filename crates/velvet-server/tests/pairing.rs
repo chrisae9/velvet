@@ -181,6 +181,14 @@ async fn links_a_device_once_the_other_agreed() {
     let sessions = get(&server, "sessions", &phone).await.body;
     let names = sessions.to_string();
     assert_eq!(names.matches("\"laptop\"").count(), 1, "{names}");
+
+    // Signed out, it stays out.
+    let out = post(&server, "logout", Some(&laptop), json!({})).await;
+    assert_eq!(out.status, 204);
+    assert_eq!(
+        wait(&server, &laptop).await.body,
+        json!({ "state": "expired" })
+    );
 }
 
 #[tokio::test]

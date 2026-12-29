@@ -4,11 +4,10 @@ import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
 import { randomUUID } from "node:crypto";
-import { TEST_PASSWORD, cliJoin, expect, freePort, openApp, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
+import { TEST_PASSWORD, cliJoin, expect, freePort, link, openApp, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
-const PAIR_WARNING = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
-const PAIR_SCOPE = "A token with pair can set up devices, which is as strong as a device.";
+const SCAN = "Scan this code on your new device, or paste it there.";
 
 // Every console line of every page of the current test (page and engine worker), checked after each test: none may
 // carry a token, a key, a password or a setup code (as in account-settings.spec.ts).
@@ -83,12 +82,9 @@ async function signedUpWithTask(page: Page, task: string): Promise<void> {
 
 /** A second device on `a`'s account, set up with a setup code. */
 async function pairedDevice(a: Page): Promise<Page> {
-  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
-  secrets.push(code);
   const b = await newPage(a.context().browser()!);
   await openApp(b, { paired: false });
-  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
-  expect(step.step).toBe("done");
+  secrets.push(await link(a, b));
   await b.getByTestId("list-card").first().waitFor();
   return b;
 }
@@ -148,7 +144,7 @@ test("setup code renders a QR and a code that sets up another browser", async ({
   await expect(qr).toBeVisible();
   expect(await qr.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
   expect((await qr.boundingBox())?.width).toBeCloseTo(220, 0);
-  await expect(setup.getByText(PAIR_WARNING)).toBeVisible();
+  await expect(setup.getByText(SCAN)).toBeVisible();
   await expect(setup.getByText("Expires in 10 minutes")).toBeVisible();
   await expect(setup.getByRole("button", { name: "Show a setup code" })).toHaveCount(0);
 
@@ -156,19 +152,27 @@ test("setup code renders a QR and a code that sets up another browser", async ({
   await expect(setup.getByRole("button", { name: "Copied" })).toBeVisible();
   if (browserName === "chromium") expect(await a.evaluate(() => navigator.clipboard.readText())).toBe(code);
 
-  // The code sets up another browser, with no password or key.
+  // The other browser shows a number, and this one asks for it: no password or key.
   const b = await newPage(a.context().browser()!);
   try {
     await openApp(b, { paired: false });
-    const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
-    expect(step.step).toBe("done");
+    await b.getByRole("button", { name: "Set up with a code" }).click();
+    await b.getByRole("textbox", { name: "Code" }).fill(code);
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(b.getByText("Choose this number on your other device.")).toBeVisible();
+    const number = await b.getByTestId("link-number").innerText();
+    const ask = setup.getByRole("group", { name: "Link this device?" });
+    await expect(ask).toContainText("wants to join your account. It will be able to see and change all your tasks.");
+    await expect(field).toHaveCount(0);
+    await expect(ask.getByRole("button", { name: /^\d\d$/ })).toHaveCount(3);
+    await ask.getByRole("button", { name: number, exact: true }).click();
+    await expect(setup.getByText("Device linked.")).toBeVisible({ timeout: 15_000 });
     await expect(taskTitle(b, "From the first")).toBeVisible({ timeout: 15_000 });
   } finally {
     await b.context().close();
   }
 
-  // Hide drops the code; the list shows the new device.
-  await setup.getByRole("button", { name: "Hide" }).click();
+  // The code is gone; the list shows the new device.
   await expect(field).toHaveCount(0);
   await expect(qr).toHaveCount(0);
   await expect(setup.getByRole("button", { name: "Show a setup code" })).toBeVisible();
@@ -179,11 +183,46 @@ test("setup code renders a QR and a code that sets up another browser", async ({
   const second = await field.inputValue();
   secrets.push(second);
   expect(second).not.toBe(code);
+  await setup.getByRole("button", { name: "Hide" }).click();
+  await expect(field).toHaveCount(0);
+  await setup.getByRole("button", { name: "Show a setup code" }).click();
+  secrets.push(await field.inputValue());
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
   await a.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Account and devices" }).click();
   await expect(a.getByRole("dialog", { name: "Account and devices" }).getByRole("button", { name: "Show a setup code" })).toBeVisible();
   await expect(a.getByRole("textbox", { name: "Setup code" })).toHaveCount(0);
+});
+
+test("a wrong number or a no links nothing", async ({ freshPage: a }) => {
+  await signedUpWithTask(a, "Mine");
+  const dialog = await openAccount(a);
+  const setup = dialog.getByRole("region", { name: "Set up another device" });
+  const b = await newPage(a.context().browser()!);
+  try {
+    await openApp(b, { paired: false });
+    await b.getByRole("button", { name: "Set up with a code" }).click();
+    for (const wrong of [true, false]) {
+      await setup.getByRole("button", { name: "Show a setup code" }).click();
+      const code = await setup.getByRole("textbox", { name: "Setup code" }).inputValue();
+      secrets.push(code);
+      await b.getByRole("textbox", { name: "Code" }).fill(code);
+      await b.getByRole("button", { name: "Continue" }).click();
+      const number = await b.getByTestId("link-number").innerText();
+      const ask = setup.getByRole("group", { name: "Link this device?" });
+      if (wrong) {
+        const numbers = await ask.getByRole("button", { name: /^\d\d$/ }).allInnerTexts();
+        await ask.getByRole("button", { name: numbers.find((n) => n !== number)!, exact: true }).click();
+        await expect(setup.getByRole("alert")).toContainText("That's not the number on the new device");
+      } else await ask.getByRole("button", { name: "Don't link" }).click();
+      await expect(b.getByRole("alert")).toContainText("Your other device didn't link this one.");
+      await expect(setup.getByRole("button", { name: "Show a setup code" })).toBeVisible();
+    }
+    expect(await b.evaluate(() => window.__velvet!.call<string>({ op: "deviceMode" }))).toBe("welcome");
+    await expect(deviceRows(dialog)).toHaveCount(1);
+  } finally {
+    await b.context().close();
+  }
 });
 
 test("the setup code expires", async ({ freshPage: page }) => {
@@ -203,7 +242,7 @@ test("the setup code expires", async ({ freshPage: page }) => {
   await expect(setup.getByText("This code has expired.")).toBeVisible();
   await expect(field).toHaveCount(0);
   await expect(setup.getByRole("img", { name: "QR code of the setup code" })).toHaveCount(0);
-  await expect(setup.getByText(PAIR_WARNING)).toHaveCount(0);
+  await expect(setup.getByText(SCAN)).toHaveCount(0);
   await expect(setup.getByRole("button", { name: "Show a setup code" })).toBeVisible();
 });
 
@@ -225,16 +264,15 @@ test("a token is shown once with its settings", async ({ freshPage: page }) => {
   await name.fill("claude on desktop");
   await expect(submit).toBeEnabled();
 
-  // sync is always on; each scope has its line, pair the pair-scope sentence.
+  // sync is always on; each scope has its line.
   const syncBox = create.getByRole("checkbox", { name: /^sync\b/ });
   await expect(syncBox).toBeChecked();
   await expect(syncBox).toBeDisabled();
-  for (const scope of ["account:read", "devices:write", "tokens:write", "pair"]) {
+  for (const scope of ["account:read", "devices:write", "tokens:write"]) {
     await expect(create.getByRole("checkbox", { name: new RegExp(`^${scope}\\b`) })).not.toBeChecked();
   }
-  await expect(create.getByText(PAIR_SCOPE)).toBeVisible();
   await create.getByRole("checkbox", { name: /^account:read\b/ }).check();
-  await create.getByRole("checkbox", { name: /^pair\b/ }).check();
+  await create.getByRole("checkbox", { name: /^devices:write\b/ }).check();
   await expect(create.getByRole("radio", { name: "No expiry" })).toBeChecked();
   await submit.click();
 

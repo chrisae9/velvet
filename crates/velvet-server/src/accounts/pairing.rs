@@ -284,6 +284,14 @@ impl Db {
                 return Ok(Some((Waited::State("key_changed".into()), account)));
             }
             if pairing.state == "linked" {
+                let there: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?1)",
+                    [wait_hash],
+                    |r| r.get(0),
+                )?;
+                if !there {
+                    return Ok(None); // signed out since
+                }
                 return Ok(Some((Waited::Linked { message, new: None }, account)));
             }
             let name = pairing.device_name.unwrap_or_default();

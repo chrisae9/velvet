@@ -136,8 +136,8 @@ The easy way to set up a phone or the CLI is a **setup code** from a signed-in
 device. Open **Settings → Account and devices → Set up another device**. It
 shows a QR code and text that work once, for 10 minutes. On the new device
 choose **Set up with a code** and scan or paste it, or run `velvet join` on the
-CLI. There is no password or key to type. On a device that is already signed
-in, `velvet pair` shows a code.
+CLI. It shows a number: choose that number on the signed-in device. There is no
+password or key to type. On the CLI, `velvet pair` shows a code.
 
 If a device already has tasks, it asks before mixing them with the account's.
 On the CLI, `--merge` and `--keep-server` choose an answer.

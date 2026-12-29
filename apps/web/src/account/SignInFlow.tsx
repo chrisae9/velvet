@@ -20,7 +20,7 @@ import {
   Typography,
 } from "@mui/material";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
-import { BUSY_TEXT, EngineError, type JoinMode, type RequestBody, type ServerInfo, type SignInStep } from "../engine/rpc";
+import { BUSY_TEXT, EngineError, LINK_POLL_MS, type JoinMode, type RequestBody, type ServerInfo, type SignInStep } from "../engine/rpc";
 import { changesReport } from "../engine/signin";
 import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
 import { openBilling } from "../app/hashRoute";
@@ -30,6 +30,7 @@ import { useSnack } from "../tasks/Snackbar";
 import { Icon } from "../app/Icon";
 import { ExportButton } from "../settings/ImportExport";
 import { CodeForm, needsCode } from "./CodeForm";
+import { LINK } from "./devices";
 import { ForgotPassword } from "./ForgotPassword";
 import { StrengthMeter, longEnough } from "./StrengthMeter";
 import { errorText } from "../lib/errorText";
@@ -70,15 +71,15 @@ export const REJOIN = {
 
 /**
  * A failed sign-in op as a sentence: "invalid key: …" becomes "That isn't a valid key (…).", a bad
- * pairing code likewise; other invalid input reads as a sentence; anything else keeps its message.
+ * setup code likewise; other invalid input reads as a sentence; anything else keeps its message.
  */
 export function signInErrorText(e: unknown): string {
   if (e instanceof EngineError && e.code === "busy") return BUSY_TEXT;
   const m = e instanceof Error ? e.message : String(e);
   const key = /^invalid key: (.*)$/s.exec(m)?.[1];
   if (key !== undefined) return `That isn't a valid key (${key}).`;
-  const code = /^invalid pairing code: (.*)$/s.exec(m)?.[1];
-  if (code !== undefined) return `That isn't a valid pairing code (${code}).`;
+  const code = /^invalid setup code: (.*)$/s.exec(m)?.[1];
+  if (code !== undefined) return `That isn't a valid setup code (${code}).`;
   return errorText(e);
 }
 
@@ -232,6 +233,23 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     }
   };
 
+  /** At the `number` step: goes on once the other device agreed; an error ends it. */
+  const wait = async () => {
+    if (!engine) return;
+    const mine = generation.current;
+    try {
+      const next = await engine.call<SignInStep>({ op: "signInWait" });
+      if (mine !== generation.current || next.step !== "linked") return;
+      setStep(next);
+      void run({ op: "signInLinked" });
+    } catch (e) {
+      if (mine !== generation.current) return;
+      active.current = false;
+      setStep(null);
+      setError(signInErrorText(e));
+    }
+  };
+
   /** Back: from a step to its form (the sign-in is dropped), from a form to whoever opened the flow. */
   const back = () => {
     generation.current++;
@@ -278,6 +296,15 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
 
   if (step !== null) {
     switch (step.step) {
+      case "number":
+        return <NumberStep number={step.number} buttons={buttons} onPoll={wait} />;
+      case "linked":
+        return (
+          <>
+            {status("Setting up this device…")}
+            {errorLine}
+          </>
+        );
       case "key":
         return <KeyStep rotated={step.rotated} busy={busy} status={status("Checking your key…")} error={errorLine} buttons={buttons} onSubmit={(key) => void run({ op: "signInKey", key })} />;
       case "words":
@@ -454,6 +481,38 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
         </Button>,
       )}
     </Box>
+  );
+}
+
+/** The number to choose on the other device, until it was. */
+function NumberStep({ number, buttons, onPoll }: { number: number; buttons(primary: React.ReactNode, back?: string): React.ReactNode; onPoll(): Promise<void> }) {
+  const poll = useRef(onPoll);
+  useEffect(() => {
+    poll.current = onPoll;
+  });
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let gone = false;
+    const again = () => {
+      timer = setTimeout(() => void poll.current().finally(() => !gone && again()), LINK_POLL_MS);
+    };
+    again();
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <>
+      <Typography>{LINK.number}</Typography>
+      <Typography data-testid="link-number" sx={{ fontSize: 48, fontWeight: 600, textAlign: "center", fontVariantNumeric: "tabular-nums" }}>
+        {number}
+      </Typography>
+      <Typography role="status" variant="body2" color="text.secondary">
+        {LINK.waiting}
+      </Typography>
+      {buttons(null, "Cancel")}
+    </>
   );
 }
 

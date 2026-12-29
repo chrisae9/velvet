@@ -1,16 +1,18 @@
-//! The account API, key forms and pairing codes: static functions of
+//! The account API, key forms and linking devices: static functions of
 //! [`VelvetWasm`], plus the session config every session binding takes. JSON
 //! strings in and out; errors are `{"kind", "message"}`, and no message
-//! carries a token, a key, a password or a pairing code.
+//! carries a token, a key, a password or a setup code.
 
 use crate::http::FetchHttp;
 use crate::{Res, VelvetWasm, error_body, invalid, js_err, parse, to_json};
+use futures::lock::Mutex;
 use serde::Deserialize;
 use serde_json::json;
 use velvet_core::VelvetError;
 use velvet_core::account::{AccountApi, Order, SignedIn, TokenExpiry};
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key, parse_raw};
-use velvet_core::pairing::PairCode;
+use velvet_core::link_device::{Joiner, Linker};
+use velvet_core::linking::{LinkCode, Linked};
 use velvet_core::rotation::{self, Committed, PendingKey};
 use velvet_core::sync::{KeyCheck, ServerUrl, Session, SyncConfig, session_url};
 use wasm_bindgen::prelude::*;
@@ -207,13 +209,6 @@ impl VelvetWasm {
         api.second_step_passkey_remove(&s, &password, &id)
             .await
             .map_err(js_err)
-    }
-
-    /// `{token, client_id, key_format}` from a pairing code's grant.
-    pub async fn redeem(server: String, grant: String, device_name: String) -> Res<String> {
-        let api = server_api(&server)?;
-        let s = api.redeem(&grant, &device_name).await.map_err(js_err)?;
-        Ok(signed_in(s))
     }
 
     /// `SecondStep`.
@@ -459,16 +454,6 @@ impl VelvetWasm {
             .map_err(js_err)
     }
 
-    /// `{grant, expires_ms}`: a single-use pairing code.
-    pub async fn pair(server: String, token: String) -> Res<String> {
-        to_json(
-            &server_api(&server)?
-                .pair(&session(token)?)
-                .await
-                .map_err(js_err)?,
-        )
-    }
-
     /// Commits the rotation `pending_json` (from `rotatePrepare`):
     /// `{"outcome": "done", "key_format": n}`, or `"dropped"` (the old key
     /// stays) or `"unknown"` (keep the pending key) with `"error"`.
@@ -526,25 +511,6 @@ impl VelvetWasm {
         Ok(json!({"key": p.key.to_raw()}).to_string())
     }
 
-    /// `{"kind": "pair", server, grant, key}`.
-    #[wasm_bindgen(js_name = parsePairCode)]
-    pub fn parse_pair_code(text: String) -> Res<String> {
-        let v = match PairCode::parse(&text).map_err(js_err)? {
-            PairCode::Pair { server, grant, key } => json!({
-                "kind": "pair", "server": server.as_str(), "grant": grant, "key": key.to_raw(),
-            }),
-        };
-        Ok(v.to_string())
-    }
-
-    /// A `velvettasks://pair` code for `grant` and the raw key `key`.
-    #[wasm_bindgen(js_name = pairLink)]
-    pub fn pair_link(server: String, grant: String, key: String) -> Res<String> {
-        let server = ServerUrl::parse(&server).map_err(js_err)?;
-        let key = parse_raw(&key).map_err(js_err)?;
-        Ok(PairCode::pair_link(&server, &grant, &key))
-    }
-
     /// What the server holds for the session's account, through the session:
     /// a `ServerProbe` string; throws `not_subscribed`.
     #[wasm_bindgen(js_name = probeSession)]
@@ -573,5 +539,105 @@ impl VelvetWasm {
             KeyCheck::NoData => "no_data",
         };
         Ok(out.to_string())
+    }
+}
+
+/// A signed-in device linking a new one (`velvet_core::link_device`). Calls
+/// that overlap wait for each other.
+#[wasm_bindgen]
+pub struct DeviceLinker {
+    code: String,
+    linker: Mutex<Linker<FetchHttp>>,
+}
+
+#[wasm_bindgen]
+impl DeviceLinker {
+    pub async fn start(server: String, token: String) -> Res<DeviceLinker> {
+        let linker = Linker::start(server_api(&server)?, session(token)?)
+            .await
+            .map_err(js_err)?;
+        Ok(DeviceLinker {
+            code: linker.code(),
+            linker: Mutex::new(linker),
+        })
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn code(&self) -> String {
+        self.code.clone()
+    }
+
+    /// A `LinkState`.
+    pub async fn poll(&self) -> Res<String> {
+        to_json(&self.linker.lock().await.poll().await.map_err(js_err)?)
+    }
+
+    /// `config_json`: the session config whose key the new device gets.
+    pub async fn choose(&self, number: u8, config_json: String, email: String) -> Res<()> {
+        let c: SessionConfigJson =
+            serde_json::from_str(&config_json).map_err(|_| invalid("bad session config"))?;
+        let linked = Linked {
+            key: parse_raw(&c.key).map_err(js_err)?,
+            key_format: KeyFormat::from_u8(c.key_format).map_err(js_err)?,
+            client_id: c.client_id,
+            email,
+        };
+        let mut linker = self.linker.lock().await;
+        linker.choose(number, &linked).await.map_err(js_err)
+    }
+
+    pub async fn deny(&self) -> Res<()> {
+        self.linker.lock().await.deny().await.map_err(js_err)
+    }
+}
+
+/// A new device being linked.
+#[wasm_bindgen]
+pub struct DeviceJoiner {
+    server: String,
+    number: u8,
+    joiner: Mutex<Joiner<FetchHttp>>,
+}
+
+#[wasm_bindgen]
+impl DeviceJoiner {
+    pub async fn start(code: String, device_name: String) -> Res<DeviceJoiner> {
+        let code = LinkCode::parse(&code).map_err(js_err)?;
+        let joiner = Joiner::start(api(&code.server()), &code, &device_name)
+            .await
+            .map_err(js_err)?;
+        Ok(DeviceJoiner {
+            server: joiner.server().as_str().to_string(),
+            number: joiner.number(),
+            joiner: Mutex::new(joiner),
+        })
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn server(&self) -> String {
+        self.server.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn number(&self) -> u8 {
+        self.number
+    }
+
+    /// `null` until the other device agreed; then, once, `{token, uid,
+    /// client_id, key_format, key, email}`.
+    pub async fn poll(&self) -> Res<String> {
+        let got = self.joiner.lock().await.poll().await.map_err(js_err)?;
+        Ok(match got {
+            None => "null".into(),
+            Some((s, l)) => json!({
+                "token": s.session.as_str(),
+                "uid": s.uid,
+                "client_id": s.client_id,
+                "key_format": s.key_format as u8,
+                "key": l.key.to_raw(),
+                "email": l.email,
+            })
+            .to_string(),
+        })
     }
 }

@@ -20,7 +20,9 @@ use velvet_core::account::{
 use velvet_core::engine::{Engine, EngineConfig, is_choose_join};
 use velvet_core::join::JoinMode;
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key};
-use velvet_core::pairing::{PairCode, SCHEME};
+use velvet_core::link_device::{Joiner, LinkState, Linker, POLL};
+use velvet_core::linking::{LinkCode, Linked};
+use velvet_core::pairing::SCHEME;
 use velvet_core::problem::{SyncProblem, why_sync_failed};
 use velvet_core::repair::{Need, Repair};
 use velvet_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
@@ -143,9 +145,9 @@ pub struct LoginArgs {
     pub key_stdin: bool,
     pub device_name: Option<String>,
     pub mode: Option<LoginMode>,
-    /// The key, already known (a pairing code's).
+    /// The key, already known (another device sent it).
     pub key: Option<String>,
-    /// Signed in with a pairing code (`velvet join`), which works once.
+    /// Signed in with a setup code (`velvet join`), which works once.
     pub paired: bool,
     /// The cross-account question's answer, when given as a flag.
     pub local: Option<LocalTasks>,
@@ -232,7 +234,7 @@ fn other_account_answer(
     );
     if !prompt::stdin_is_terminal() {
         let rerun = if args.paired {
-            "Make a new pairing code (this one is used up) and run `velvet join <code>`"
+            "Make a new setup code (this one is used up) and run `velvet join <code>`"
         } else {
             "Rerun `velvet login`"
         };
@@ -381,7 +383,7 @@ fn pick_key(
 ) -> Result<(EncryptionKey, KeySource)> {
     let for_account = |text: &str| -> Result<EncryptionKey> {
         let parsed = parse_key(text).map_err(|e| {
-            // A pairing code pasted where the key goes: the core says so,
+            // A setup code pasted where the key goes: the core says so,
             // the CLI says what to run.
             let pair = text
                 .trim()
@@ -1030,9 +1032,9 @@ pub fn join_question(recommend_rejoin: bool) -> String {
     )
 }
 
-/// [`join_question`] after `velvet join`: its pairing code is used up.
+/// [`join_question`] after `velvet join`: its setup code is used up.
 pub fn join_question_paired(recommend_rejoin: bool) -> String {
-    let rerun = "make a new pairing code (this one is used up) and run `velvet join <code>`";
+    let rerun = "make a new setup code (this one is used up) and run `velvet join <code>`";
     question_with(recommend_rejoin, &capitalized(rerun), rerun)
 }
 
@@ -1052,7 +1054,7 @@ const OTHER_CHOICES: &str =
 /// `velvet join`, whose code is used up.
 pub fn other_tasks_question(paired: bool) -> String {
     let rerun = if paired {
-        "Make a new pairing code (this one is used up) and run `velvet join <code>`"
+        "Make a new setup code (this one is used up) and run `velvet join <code>`"
     } else {
         "Rerun `velvet login`"
     };
@@ -1174,20 +1176,12 @@ pub fn shown_server(dir: &Path) -> Option<ServerUrl> {
 
 const NOT_SIGNED_IN: &str = "Not signed in. Run `velvet login`.";
 const DEVICE_ONLY: &str = "This needs this device's own session (`velvet login`), not an agent token: unset VELVET_TOKEN.";
-const PAIR_WARNING: &str = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
 const BARE_KEY: &str =
-    "Use `velvet login` with a key, or paste a pairing code from another device's Settings.";
+    "Use `velvet login` with a key, or paste a setup code from another device's Settings.";
 const EXPORT_FIRST: &str = "Export your tasks first: `velvet export tasks.json`.";
-const PAIR_SCOPE: &str = "A token with `pair` can set up devices, which is as strong as a device.";
 const ROTATE_EXPLAIN: &str = "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
 /// The scopes a token can have (`deploy/server/README.md`).
-pub const SCOPES: [&str; 5] = [
-    "sync",
-    "account:read",
-    "devices:write",
-    "tokens:write",
-    "pair",
-];
+pub const SCOPES: [&str; 4] = ["sync", "account:read", "devices:write", "tokens:write"];
 
 /// This device's session, for the account API: `VELVET_TOKEN` (its server is
 /// `VELVET_SERVER`, else the saved one), else `session.token`.
@@ -1295,7 +1289,7 @@ fn local_key(dir: &Path) -> Result<EncryptionKey> {
     }
 }
 
-/// `velvet join [<code>]`: a pairing code (from `velvet pair` or Settings →
+/// `velvet join [<code>]`: a setup code (from `velvet pair` or Settings →
 /// Devices).
 pub async fn join(
     engine: &Engine,
@@ -1308,9 +1302,9 @@ pub async fn join(
 ) -> Result<()> {
     let text = match code {
         Some(c) if c != "-" => c,
-        _ => prompt::secret("Pairing code: ")?,
+        _ => prompt::secret("Setup code: ")?,
     };
-    let parsed = match PairCode::parse(&text) {
+    let code = match LinkCode::parse(&text) {
         Ok(p) => p,
         // A key where the code goes is pointed to login.
         Err(e) => match parse_key(&text) {
@@ -1318,42 +1312,34 @@ pub async fn join(
             Err(_) => return Err(e.into()),
         },
     };
-    let mode = mode.map(LoginMode::Join);
-    match parsed {
-        PairCode::Pair { server, grant, key } => {
-            let device = device_name.clone().unwrap_or_else(default_device_name);
-            let api = api(&server)?;
-            let signed = api.redeem(&grant, &device).await.map_err(redeem_error)?;
-            let email = match api.me(&signed.session).await {
-                Ok(me) => me.email,
-                Err(e) => {
-                    let _ = api.logout(&signed.session).await;
-                    return Err(e.into());
-                }
-            };
-            let args = LoginArgs {
-                server: Some(server.as_str().to_string()),
-                email: Some(email.clone()),
-                key_stdin: false,
-                device_name,
-                mode,
-                key: Some(key.to_raw()),
-                paired: true,
-                local,
-            };
-            complete(
-                engine, dir, json, &args, &server, &email, None, signed, &api,
-            )
-            .await
+    let server = code.server();
+    let device = device_name.clone().unwrap_or_else(default_device_name);
+    let mut joiner = Joiner::start(api(&server)?, &code, &device)
+        .await
+        .map_err(join_error)?;
+    eprintln!("Choose {} on your other device.", joiner.number());
+    let (signed, linked) = loop {
+        std::thread::sleep(POLL);
+        if let Some(got) = joiner.poll().await? {
+            break got;
         }
-    }
+    };
+    let args = LoginArgs {
+        server: Some(server.as_str().to_string()),
+        email: Some(linked.email.clone()),
+        key_stdin: false,
+        device_name,
+        mode: mode.map(LoginMode::Join),
+        key: Some(linked.key.to_raw()),
+        paired: true,
+        local,
+    };
+    let (email, api) = (&linked.email, api(&server)?);
+    complete(engine, dir, json, &args, &server, email, None, signed, &api).await
 }
 
-fn redeem_error(e: VelvetError) -> anyhow::Error {
+fn join_error(e: VelvetError) -> anyhow::Error {
     match e {
-        VelvetError::Account { code, .. } if code == "grant_invalid" => anyhow!(
-            "This pairing code is used up or expired. Make a new one on the other device (`velvet pair`, or Settings → Devices → Set up another device)."
-        ),
         VelvetError::Account { code, .. } if code.starts_with("http_") => {
             anyhow!("That address isn't a Velvet server.")
         }
@@ -1362,24 +1348,83 @@ fn redeem_error(e: VelvetError) -> anyhow::Error {
     }
 }
 
-/// `velvet pair`: a pairing code for another device, shown once.
+/// `velvet pair`: links another device: a setup code, then the number that the
+/// device shows. With `json`, a line for each step: `{code}`,
+/// `{device_name, numbers}` (then a number is read, or `n`), `{linked: true}`.
 pub async fn pair(dir: &Path, json: bool) -> Result<()> {
     let s = signed(dir)?;
     let key = local_key(dir)?;
-    let grant = s.api.pair(&s.session).await.map_err(|e| s.err(dir, e))?;
-    let code = PairCode::pair_link(&s.server, &grant.grant, &key);
+    let me = s.me(dir).await?;
+    let linked = Linked {
+        key,
+        key_format: KeyFormat::from_u8(me.key_format)?,
+        client_id: me.client_id,
+        email: me.email,
+    };
+    let mut linker = Linker::start(api(&s.server)?, s.session.clone())
+        .await
+        .map_err(|e| s.err(dir, e))?;
     if json {
-        return print_json(&serde_json::json!({
-            "code": code,
-            "expires_ms": grant.expires_ms,
-        }));
+        println!("{}", serde_json::json!({ "code": linker.code() }));
+    } else {
+        eprintln!(
+            "On the new device, run `velvet join` and paste this code, or paste it in Velvet's sign-in screen:"
+        );
+        println!("{}", linker.code());
     }
-    eprintln!("{PAIR_WARNING}");
-    eprintln!(
-        "On the other device, run `velvet join` and paste it, or paste it in Velvet's sign-in screen."
-    );
-    println!("{code}");
+    loop {
+        match linker.poll().await.map_err(|e| s.err(dir, e))? {
+            LinkState::Open | LinkState::Linking => std::thread::sleep(POLL),
+            LinkState::Asks {
+                device_name,
+                numbers,
+            } => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({ "device_name": device_name, "numbers": numbers })
+                    );
+                }
+                let Some(number) = chosen(&device_name, numbers) else {
+                    linker.deny().await.map_err(|e| s.err(dir, e))?;
+                    bail!("The device wasn't linked.");
+                };
+                let sent = linker.choose(number, &linked).await;
+                sent.map_err(|e| s.err(dir, e))?;
+            }
+            LinkState::Linked => break,
+        }
+    }
+    if json {
+        println!("{}", serde_json::json!({ "linked": true }));
+    } else {
+        println!("Device linked.");
+    }
     Ok(())
+}
+
+/// The number the person picked, or `None` for no.
+fn chosen(device_name: &str, numbers: [u8; 3]) -> Option<u8> {
+    eprintln!("Link this device?");
+    eprintln!(
+        "{device_name} wants to join your account. It will be able to see and change all your tasks."
+    );
+    let [a, b, c] = numbers;
+    loop {
+        // No more input is a no.
+        let answer = prompt::line(&format!(
+            "Type the number it shows ({a}, {b} or {c}), or n for no: "
+        ))
+        .unwrap_or_else(|_| "n".into());
+        match answer.to_lowercase().as_str() {
+            "n" | "no" => return None,
+            n => {
+                if let Some(n) = n.parse().ok().filter(|n| numbers.contains(n)) {
+                    return Some(n);
+                }
+            }
+        }
+    }
 }
 
 fn yes_no(b: bool) -> &'static str {
@@ -1675,9 +1720,6 @@ pub async fn token_create(
     let name = token_name(name)?;
     let scopes = token_scopes(scopes)?;
     let expiry = token_expiry(expires, &chrono::Local, Utc::now())?;
-    if scopes.iter().any(|x| x == "pair") {
-        eprintln!("{PAIR_SCOPE}");
-    }
     let (client_id, format) = s.client(dir).await?;
     let t = s
         .api
@@ -2628,7 +2670,10 @@ mod tests {
         }
         let s = |v: &[&str]| token_scopes(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(s(&[]).unwrap(), ["sync"]);
-        assert_eq!(s(&["pair", "sync", "pair"]).unwrap(), ["sync", "pair"]);
+        assert_eq!(
+            s(&["account:read", "sync", "account:read"]).unwrap(),
+            ["sync", "account:read"]
+        );
         assert!(
             s(&["admin"])
                 .unwrap_err()
@@ -2676,8 +2721,8 @@ mod tests {
         for recommend in [false, true] {
             let q = join_question_paired(recommend);
             assert!(
-                q.contains("make a new pairing code (this one is used up)")
-                    || q.contains("Make a new pairing code (this one is used up)"),
+                q.contains("make a new setup code (this one is used up)")
+                    || q.contains("Make a new setup code (this one is used up)"),
                 "{q}"
             );
             assert!(q.contains("--rejoin (same tasks under a new key"), "{q}");

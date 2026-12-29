@@ -262,9 +262,9 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Set up this device with a pairing code from a signed-in device
+    /// Set up this device with a setup code from a signed-in device
     /// (`velvet pair` there, or Settings → Devices → Set up another device).
-    /// No password or key to type.
+    /// No password or key to type: choose the number shown on that device.
     Join {
         /// The code. Leave it out (or `-`) to paste it at a hidden prompt:
         /// arguments are visible to other users and in shell history.
@@ -291,8 +291,9 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["merge", "rejoin"])]
         remove_local_tasks: bool,
     },
-    /// Show a pairing code for setting up another device (`velvet join`
-    /// there). It carries the encryption key and works once, for 10 minutes.
+    /// Link another device: shows a setup code for it (`velvet join` there),
+    /// then asks for the number that it shows. The code works once, for 10
+    /// minutes, while this runs.
     Pair,
     /// Show the account this device is signed in to (never the key), or
     /// delete it.
@@ -422,7 +423,7 @@ enum TokenCmd {
         /// What the token is for (1 to 100 characters).
         name: String,
         /// A scope besides `sync` (always included): account:read,
-        /// devices:write, tokens:write, pair. Repeatable.
+        /// devices:write, tokens:write. Repeatable.
         #[arg(long = "scope", value_name = "SCOPE")]
         scopes: Vec<String>,
         /// 30 or 90 (days), or a date (YYYY-MM-DD): the last day the token

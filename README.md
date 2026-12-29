@@ -81,19 +81,19 @@ velvet sync
 velvet show
 ```
 
-Or skip the typing: run `velvet pair` on a signed-in device, then `velvet join` on the new one and paste the code. The code carries your key and works once, for 10 minutes. If both the account and this device already have tasks, `velvet login` and `velvet join` ask how to combine them (`--rejoin`, `--merge` or `--keep-server`). If this device last synced with a different account, they first ask what to do with its tasks (add them to the new account, remove them from this device, or cancel); without a terminal, pass `--add-local-tasks` or `--remove-local-tasks`, or the command refuses before anything is uploaded.
+Or skip the typing: run `velvet pair` on a signed-in device, then `velvet join` on the new one and paste the code. The new device shows a number; choose it on the signed-in one. The code works once, for 10 minutes, and doesn't hold your key. If both the account and this device already have tasks, `velvet login` and `velvet join` ask how to combine them (`--rejoin`, `--merge` or `--keep-server`). If this device last synced with a different account, they first ask what to do with its tasks (add them to the new account, remove them from this device, or cancel); without a terminal, pass `--add-local-tasks` or `--remove-local-tasks`, or the command refuses before anything is uploaded.
 
 | Command | What it does |
 |---|---|
 | `velvet login [--server <url>] [--email <email>]` | Signs in. `--key-stdin` reads the key from a pipe; `--upload` sends this device's tasks to an account that has none on this server. `--add-local-tasks` / `--remove-local-tasks` answer the question about tasks from another account (`velvet join` takes them too). |
 | `velvet logout [--remove-data]` | Signs this device out. Its tasks and key stay unless you add `--remove-data`. |
-| `velvet pair` / `velvet join` | Shows a pairing code for another device / sets this device up with one. |
+| `velvet pair` / `velvet join` | Links another device, with a setup code / sets this device up with one. |
 | `velvet account` | Shows the server, email, client id and key format, and the subscription if the server sells one. Never the key. |
 | `velvet account delete` | Deletes the account and its tasks on the server, after your password. This device keeps its copy; export first with `velvet export tasks.json`. |
 | `velvet restore <file>` | Brings a `velvet export` backup back into an empty data directory that isn't signed in (`--data <folder>` picks one). Then sign in with `velvet login`. |
 | `velvet password [--keep <id>]` | Changes the password and signs out every other device and token, except those you keep. |
 | `velvet devices` / `velvet devices revoke <id>` | Lists the account's devices and tokens / signs one out. |
-| `velvet token create <name> [--scope <scope>] [--expires 30\|90\|YYYY-MM-DD]` / `velvet token rm <id>` | Creates an agent token, printed once with the settings an agent needs / removes it. Every token can sync; other scopes are `account:read`, `devices:write`, `tokens:write` and `pair`. |
+| `velvet token create <name> [--scope <scope>] [--expires 30\|90\|YYYY-MM-DD]` / `velvet token rm <id>` | Creates an agent token, printed once with the settings an agent needs / removes it. Every token can sync; other scopes are `account:read`, `devices:write` and `tokens:write`. |
 | `velvet key show --yes-show-key [--raw]` | Prints the encryption key: the 24 words, or the 43-character form. |
 | `velvet key rotate` | Replaces the encryption key and shows the new words. Your other devices and tokens are signed out, Taskwarrior too; sign in on each with the new words. Anyone who already synced with the old key keeps what they had, so a new key protects only what comes after. `--abort` cancels a replacement that didn't finish. |
 | `velvet taskwarrior [--print] [--yes]` | Sets Taskwarrior (3.6 or later) up as a device: a token that can only sync, its settings in `taskwarrior.rc` in the data directory, and an `include` line for it in your taskrc (`--yes` adds it without asking). `--print` prints the settings instead, for a Taskwarrior elsewhere (or in WSL, when this `velvet` runs on Windows); a `taskwarrior.rc` already in the data directory is updated too, so it keeps working. Every run, `--print` included, makes a new token and removes the previous run's, which signs out the Taskwarrior that used it. See [Taskwarrior](docs/self-hosting.md#taskwarrior). |

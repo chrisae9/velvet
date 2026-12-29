@@ -124,7 +124,7 @@ mod tests {
         crate::account::ServerInfo::export_all().unwrap();
         crate::account::Me::export_all().unwrap();
         crate::account::SessionInfo::export_all().unwrap();
-        crate::account::Grant::export_all().unwrap();
+        crate::link_device::LinkState::export_all().unwrap();
         crate::strength::Strength::export_all().unwrap();
     }
 }

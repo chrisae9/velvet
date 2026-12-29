@@ -65,9 +65,10 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
       log.push("login");
       return Promise.resolve(signed);
     },
-    redeem: () => {
-      log.push("redeem");
-      return Promise.resolve(signed);
+    link: () => {
+      log.push("link");
+      const answers = [null, { ...signed, key: KEY, email: EMAIL }];
+      return Promise.resolve({ server: SERVER, number: 64, poll: () => Promise.resolve(answers.shift() ?? null) });
     },
     logout: () => {
       log.push("logout");
@@ -80,7 +81,6 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
       if (t.length !== 43) throw err("invalid_input", "not a key");
       return { key: t };
     },
-    parsePairCode: () => ({ kind: "pair", server: SERVER, grant: "g", key: KEY }),
     newKey: () => NEW_KEY,
     keyWords: (raw) => `words of ${raw === NEW_KEY ? "the new key" : "a key"}`,
     probeSession: () => Promise.resolve(opts.data === "no_data" ? "no_data" : "has_data"),
@@ -132,10 +132,43 @@ describe("sign-in", () => {
     await expect(g.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("That address isn't a Velvet server.");
   });
 
-  it("a pairing code signs in with its key", async () => {
+  it("a setup code signs in with the key the other device sends, once it agreed", async () => {
     const f = fakes({});
-    expect(await f.signIn.redeemCode("velvettasks://pair?x")).toEqual({ step: "done", applied: 0, leftOut: 0 });
-    expect(f.log.slice(0, 2)).toEqual(["redeem", "check right"]);
+    const number = { step: "number", number: 64 };
+    expect(await f.signIn.redeemCode("velvettasks://pair?x")).toEqual(number);
+    expect(await f.signIn.wait()).toEqual(number);
+    await expect(f.signIn.linked()).rejects.toThrow();
+    expect(await f.signIn.wait()).toEqual({ step: "linked" });
+    expect(await f.signIn.wait()).toEqual({ step: "linked" });
+    expect(f.log).toEqual(["link"]);
+    expect(await f.signIn.linked()).toEqual({ step: "done", applied: 0, leftOut: 0 });
+    expect(f.log.slice(0, 2)).toEqual(["link", "check right"]);
+  });
+
+  it("a cancel while a device is being linked signs its session out", async () => {
+    const f = fakes({});
+    await f.signIn.redeemCode("velvettasks://pair?x");
+    await f.signIn.wait();
+    const late = f.signIn.wait(); // the other device agrees just now
+    await f.signIn.cancel();
+    await expect(late).rejects.toThrow("cancelled");
+    expect(f.log).toEqual(["link", "logout"]);
+
+    await f.signIn.redeemCode("velvettasks://pair?x");
+    await f.signIn.wait();
+    await f.signIn.wait();
+    await f.signIn.cancel();
+    expect(f.log).toEqual(["link", "logout", "link", "logout"]);
+    await expect(f.signIn.linked()).rejects.toThrow("cancelled");
+    expect(stored(f)).toEqual([]);
+  });
+
+  it("a refusal by the other device ends it", async () => {
+    const no = () => Promise.reject(err("account", "Your other device didn't link this one."));
+    const f = fakes({}, {}, { link: () => Promise.resolve({ server: SERVER, number: 64, poll: no }) });
+    await f.signIn.redeemCode("velvettasks://pair?x");
+    await expect(f.signIn.wait()).rejects.toThrow("didn't link");
+    await expect(f.signIn.wait()).rejects.toThrow("cancelled");
   });
 
   // Rule 2: the key.
@@ -586,9 +619,12 @@ describe("changesAdded", () => {
       expect((await uids.signIn.login(SERVER, EMAIL, "pw")).step).toBe("other_account");
     });
 
-    it("a pairing code's key survives the question", async () => {
+    it("a linked device's key survives the question", async () => {
       const f = fakes(synced(), { local: true, uid: UID_B, ask: true }, has);
-      expect((await f.signIn.redeemCode("velvettasks://pair?x")).step).toBe("other_account");
+      await f.signIn.redeemCode("velvettasks://pair?x");
+      await f.signIn.wait();
+      await f.signIn.wait();
+      expect((await f.signIn.linked()).step).toBe("other_account");
       expect(await f.signIn.continue("add_local")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     });
 
