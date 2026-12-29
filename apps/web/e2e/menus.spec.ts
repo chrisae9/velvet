@@ -75,7 +75,7 @@ test("add deadline shows Due chip and deadline sort orders by it", async ({ fres
 
   await (await taskMenu(page, c, "Sooner")).getByRole("menuitem", { name: "Add deadline" }).click();
   const picker = page.getByTestId("deadline-picker");
-  await picker.getByRole("gridcell", { name: String(new Date().getDate()), exact: true }).click();
+  await picker.locator("[role=gridcell][aria-current=date]").click();
   await picker.getByRole("button", { name: "Done" }).click();
   await expect(row(c, "Sooner").getByTestId("deadline-chip").getByTestId("chip-label")).toHaveText("Due today");
 
