@@ -8,7 +8,7 @@ use crate::{Res, VelvetWasm, error_body, invalid, js_err, parse, to_json};
 use serde::Deserialize;
 use serde_json::json;
 use velvet_core::VelvetError;
-use velvet_core::account::{AccountApi, SignedIn, TokenExpiry};
+use velvet_core::account::{AccountApi, Order, SignedIn, TokenExpiry};
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key, parse_raw};
 use velvet_core::pairing::PairCode;
 use velvet_core::rotation::{self, Committed, PendingKey};
@@ -166,6 +166,39 @@ impl VelvetWasm {
                 .await
                 .map_err(js_err)?,
         )
+    }
+
+    /// `Plan` of the server at `server`.
+    #[wasm_bindgen(js_name = billingPlan)]
+    pub async fn billing_plan(server: String) -> Res<String> {
+        to_json(&server_api(&server)?.plan().await.map_err(js_err)?)
+    }
+
+    /// The payment page's address, for an `Order`.
+    #[wasm_bindgen(js_name = billingCheckout)]
+    pub async fn billing_checkout(
+        server: String,
+        token: String,
+        order_json: String,
+    ) -> Res<String> {
+        let order: Order = parse("order", &order_json)?;
+        server_api(&server)?
+            .checkout(&session(token)?, &order)
+            .await
+            .map_err(js_err)
+    }
+
+    /// The address of the page to manage the subscription (`open`: `cancel` or `card`).
+    #[wasm_bindgen(js_name = billingPortal)]
+    pub async fn billing_portal(
+        server: String,
+        token: String,
+        open: Option<String>,
+    ) -> Res<String> {
+        server_api(&server)?
+            .portal(&session(token)?, open.as_deref())
+            .await
+            .map_err(js_err)
     }
 
     /// `SessionInfo[]`.

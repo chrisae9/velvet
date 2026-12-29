@@ -1,7 +1,18 @@
 import { useSyncExternalStore } from "react";
 
-/** The pages the server's emailed links open: `#/verify?token=…`, `#/reset?token=…`, `#/signup[?invite=…]`. */
-export type HashRoute = { page: "verify" | "reset"; token: string } | { page: "signup"; invite: string | null };
+/**
+ * The pages the server's emailed links open: `#/verify?token=…`, `#/reset?token=…`, `#/signup[?invite=…]`, `#/billing`.
+ * Stripe's pages come back to `#/billing/done` or `#/billing/cancelled`; `#/free/<code>` is a link to a free account.
+ */
+export type HashRoute =
+  | { page: "verify" | "reset"; token: string }
+  | { page: "signup"; invite: string | null }
+  | { page: "billing"; back: boolean; code: string | null };
+
+/** Opens the billing page. */
+export const openBilling = () => {
+  location.hash = "#/billing";
+};
 
 /** The link page `hash` names; null for anything else (a verify or reset link without a token too). Extra parameters are ignored. */
 export function parseHashRoute(hash: string): HashRoute | null {
@@ -10,7 +21,16 @@ export function parseHashRoute(hash: string): HashRoute | null {
   const q = rest.indexOf("?");
   const path = q === -1 ? rest : rest.slice(0, q);
   const params = new URLSearchParams(q === -1 ? "" : rest.slice(q + 1));
+  if (path.startsWith("free/")) {
+    const code = path.slice("free/".length);
+    return /^[\w-]+$/.test(code) ? { page: "billing", back: false, code } : null;
+  }
   switch (path) {
+    case "billing":
+    case "billing/cancelled":
+      return { page: "billing", back: false, code: null };
+    case "billing/done":
+      return { page: "billing", back: true, code: null };
     case "verify":
     case "reset": {
       const token = params.get("token");

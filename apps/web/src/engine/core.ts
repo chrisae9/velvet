@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import init, { VelvetWasm } from "../../pkg/velvet_wasm.js";
 import type { Grant } from "../core/generated/Grant";
+import type { Plan } from "../core/generated/Plan";
 import type { SyncFailure } from "../core/generated/SyncFailure";
 import { webDeviceName } from "../lib/deviceName";
 import { ownSyncUrl } from "../lib/server";
@@ -20,6 +21,8 @@ import {
   type ServerInfo,
   type ServerProbe,
   type SignInStep,
+  type BillingSession,
+  TERMS_CHANGED,
   type SyncState,
   TASKWARRIOR_TOKEN,
   type TaskwarriorSetup,
@@ -373,6 +376,18 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     }
   }
 
+  /** Runs `f` as the billing page's own session, else as this device's; null when there is neither. */
+  async function withBilling<T>(own: BillingSession | null, f: (server: string, token: string) => Promise<T>): Promise<T | null> {
+    if (own !== null) return f(own.server, own.token);
+    return (await get("session")) === null ? null : withSession((x) => f(x.server, x.token));
+  }
+
+  async function billingPlan(own: BillingSession | null): Promise<Plan> {
+    const [server, session] = await Promise.all([get("server"), get("session")]);
+    const from = own?.server ?? (server !== null && session !== null ? server : ownSyncUrl(self.location.origin));
+    return JSON.parse(await VelvetWasm.billingPlan(from)) as Plan;
+  }
+
   /** A sign-in op; a sign-in that ends stored makes this device synced. */
   async function signInOp(f: () => Promise<SignInStep>): Promise<SignInStep> {
     const step = await exclusive(f);
@@ -665,6 +680,29 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       }
       case "me":
         return withSession((x) => me(x.server, x.token));
+      case "billingPlan":
+        return billingPlan(req.session);
+      case "billingLogin": {
+        const server = ownSyncUrl(self.location.origin);
+        const { token } = JSON.parse(await VelvetWasm.login(server, req.email.trim(), req.password, "Billing page")) as { token: string };
+        const own: BillingSession = { server, token };
+        return own;
+      }
+      case "billingLogout":
+        await VelvetWasm.logout(req.session.server, req.session.token);
+        return null;
+      case "billingMe":
+        return withBilling(req.session, me);
+      case "billingOpen": {
+        const { session, shown } = req;
+        return withBilling(session, async (server, token) => {
+          // Another tab may have signed this device in to another account, or used the trial.
+          const [now, plan] = await Promise.all([me(server, token), "order" in req ? billingPlan(session) : null]);
+          const same = now.client_id === shown.clientId && (!("order" in req) || (now.billing?.trial_used === shown.trialUsed && J(plan) === J(shown.plan)));
+          if (!same) throw coreError("invalid_input", "This page was out of date. Check it and try again.", TERMS_CHANGED);
+          return "order" in req ? VelvetWasm.billingCheckout(server, token, J(req.order)) : VelvetWasm.billingPortal(server, token, req.manage ?? undefined);
+        });
+      }
       case "sessions":
         return withSession(async (x) => JSON.parse(await VelvetWasm.sessions(x.server, x.token)) as unknown);
       case "revokeSession": {

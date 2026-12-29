@@ -5,6 +5,7 @@ import { EngineError, type DeviceMode } from "../engine/rpc";
 import { errorText } from "../lib/errorText";
 import { OnboardingCard } from "../onboarding/Welcome";
 import { useEngine } from "../state/EngineProvider";
+import { BillingPage } from "../billing/BillingPage";
 import { SignInFlow } from "./SignInFlow";
 import { StrengthMeter, longEnough } from "./StrengthMeter";
 
@@ -29,6 +30,8 @@ export function LinkPage({ route, mode, onLeave }: { route: HashRoute; mode: Dev
       return <ResetPage token={route.token} onLeave={leave} />;
     case "signup":
       return <SignupPage invite={route.invite} mode={mode} onLeave={leave} />;
+    case "billing":
+      return <BillingPage key={`${route.back}-${route.code}`} back={route.back} code={route.code} mode={mode} onLeave={leave} />;
   }
 }
 

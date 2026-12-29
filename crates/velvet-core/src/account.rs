@@ -165,6 +165,67 @@ pub struct Billing {
     /// What to tell the person while sync isn't `on`, in the server's words.
     #[serde(default)]
     pub sync_message: Option<String>,
+    /// `none`, or the subscription's status in Stripe.
+    #[serde(default)]
+    pub status: String,
+    /// What it renews by: `month` or `year`.
+    #[serde(default)]
+    pub interval: Option<String>,
+    #[serde(default)]
+    pub free: bool,
+    /// It was cancelled and ends at `paid_until`.
+    #[serde(default)]
+    pub ends: bool,
+    /// In milliseconds.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub paid_until: Option<i64>,
+    #[serde(default)]
+    pub trial_used: bool,
+    /// What to say before the account is deleted.
+    #[serde(default)]
+    pub delete_warning: Option<String>,
+    /// The refund policy's address.
+    #[serde(default)]
+    pub refund_policy: Option<String>,
+}
+
+/// `GET billing/plan`: what a server that sells sync asks for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Plan {
+    pub month: Price,
+    pub year: Price,
+    pub trial_days: u32,
+    pub refund_days: u32,
+    /// Two-letter codes of where it is sold; `None`: everywhere.
+    pub countries: Option<Vec<String>>,
+    pub terms: Option<String>,
+    pub refund_policy: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Price {
+    /// In the currency's smallest unit.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub amount: i64,
+    /// Lowercase, as Stripe has it: `usd`.
+    pub currency: String,
+}
+
+/// What a person ordered on the plan page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Order {
+    /// `month` or `year`.
+    pub interval: String,
+    /// What they agreed to, as they read it.
+    pub consent: String,
+    /// A free link's code.
+    pub code: Option<String>,
+    /// Where they live, if the plan lists countries.
+    pub country: Option<String>,
 }
 
 /// One entry of `GET sessions`.
@@ -432,6 +493,36 @@ impl<H: Http> AccountApi<H> {
 
     pub async fn me(&self, session: &Session) -> Result<Me> {
         parse(&self.send("GET", "me", Some(session), None).await?)
+    }
+
+    pub async fn plan(&self) -> Result<Plan> {
+        parse(&self.send("GET", "billing/plan", None, None).await?)
+    }
+
+    /// The address of the payment page for `order`.
+    pub async fn checkout(&self, session: &Session, order: &Order) -> Result<String> {
+        self.page(session, "billing/checkout", json!(order)).await
+    }
+
+    /// The address of the page to manage the subscription; `open`: straight at
+    /// its `cancel` or `card` step.
+    pub async fn portal(&self, session: &Session, open: Option<&str>) -> Result<String> {
+        self.page(session, "billing/portal", json!({ "open": open }))
+            .await
+    }
+
+    async fn page(&self, session: &Session, path: &str, body: serde_json::Value) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Page {
+            url: String,
+        }
+        let resp = self.send("POST", path, Some(session), Some(body)).await?;
+        let Page { url } = parse(&resp)?;
+        // The apps open it.
+        match url.starts_with("https://") {
+            true => Ok(url),
+            false => Err(bad_answer(resp.status)),
+        }
     }
 
     pub async fn sessions(&self, session: &Session) -> Result<Vec<SessionInfo>> {

@@ -22,6 +22,15 @@ describe("parseHashRoute", () => {
     expect(parseHashRoute("#/reset?other=1")).toBeNull();
   });
 
+  it("reads the billing pages and a free link", () => {
+    expect(parseHashRoute("#/billing")).toEqual({ page: "billing", back: false, code: null });
+    expect(parseHashRoute("#/billing/cancelled")).toEqual({ page: "billing", back: false, code: null });
+    expect(parseHashRoute("#/billing/done")).toEqual({ page: "billing", back: true, code: null });
+    expect(parseHashRoute("#/free/FRIENDS-26")).toEqual({ page: "billing", back: false, code: "FRIENDS-26" });
+    expect(parseHashRoute("#/free/")).toBeNull();
+    expect(parseHashRoute("#/billing/other")).toBeNull();
+  });
+
   it("is null for no route", () => {
     expect(parseHashRoute("")).toBeNull();
     expect(parseHashRoute("#")).toBeNull();
