@@ -128,7 +128,7 @@ pub fn second_step_on(replaced: bool) -> (&'static str, String) {
     let done = if replaced {
         "Two-step sign-in for Velvet now uses another authenticator app."
     } else {
-        "Two-step sign-in is on for your Velvet account. Keep your recovery codes somewhere safe."
+        "Two-step sign-in is on for your Velvet account. Keep your recovery codes somewhere safe. Devices that are already signed in stay signed in: if you don't know one, sign it out in Settings."
     };
     (
         "Two-step sign-in changed for Velvet",
