@@ -6,7 +6,7 @@ import { CodeForm, needsCode } from "../account/CodeForm";
 import { ForgotPassword } from "../account/ForgotPassword";
 import { SignInFlow } from "../account/SignInFlow";
 import type { Plan } from "../core/generated/Plan";
-import { type BillingSession, type DeviceMode, EngineError, type Me } from "../engine/rpc";
+import { type BillingSession, type DeviceMode, EngineError, type Me, type Second } from "../engine/rpc";
 import { openBilling } from "../app/hashRoute";
 import { OnboardingCard } from "../onboarding/Welcome";
 import { useEngine } from "../state/EngineProvider";
@@ -243,12 +243,12 @@ function SignIn({
   // The password was right; the account asks for a code too.
   const [second, setSecond] = useState(false);
   if (creating) return <SignInFlow start="create" onDone={onCreated} onBack={() => setCreating(false)} />;
-  const submit = async (code?: string) => {
+  const submit = async (second: Second = {}) => {
     if (!engine) return;
     setBusy(true);
     setError(null);
     try {
-      onSignedIn(await engine.call<BillingSession>({ op: "billingLogin", email, password, ...(code !== undefined && { code }) }));
+      onSignedIn(await engine.call<BillingSession>({ op: "billingLogin", email, password, ...second }));
       setBusy(false);
     } catch (e) {
       if (needsCode(e)) setSecond(true);
@@ -259,9 +259,12 @@ function SignIn({
   if (second) {
     return (
       <CodeForm
+        server={null}
+        email={email}
+        password={password}
         busy={busy}
         error={error !== null && <Alert severity="error">{errorText(error)}</Alert>}
-        onSubmit={(c) => void submit(c)}
+        onSubmit={(s) => void submit(s)}
         onBack={() => {
           setSecond(false);
           setError(null);

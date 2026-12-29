@@ -7,7 +7,7 @@ import type { JoinMode } from "../core/generated/JoinMode";
 import type { Me } from "../core/generated/Me";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { ServerProbe } from "../core/generated/ServerProbe";
-import { type SignInStep, toErrorBody } from "./rpc";
+import { type Second, type SignInStep, toErrorBody } from "./rpc";
 import { type PutBack, type Replayed, type SessionConfig, pendingOutcome } from "./session";
 import type { AccountRecord, Settings } from "./settings";
 
@@ -37,7 +37,7 @@ export type SignInDeps = {
   normalizeServer(server: string): string;
   info(server: string): Promise<ServerInfo>;
   signup(server: string, email: string, password: string, deviceName: string, invite: string | null): Promise<Signed>;
-  login(server: string, email: string, password: string, deviceName: string, code?: string): Promise<Signed>;
+  login(server: string, email: string, password: string, deviceName: string, second: Second): Promise<Signed>;
   redeem(server: string, grant: string, deviceName: string): Promise<Signed>;
   logout(server: string, token: string): Promise<void>;
   me(server: string, token: string): Promise<Me>;
@@ -466,9 +466,9 @@ export function createSignIn(deps: SignInDeps) {
       return start(srv, email.trim(), true, () => deps.signup(srv, email.trim(), password, deps.deviceName, invite), null);
     },
 
-    login(server: string, email: string, password: string, code?: string): Promise<SignInStep> {
+    login(server: string, email: string, password: string, second: Second = {}): Promise<SignInStep> {
       const srv = deps.normalizeServer(server);
-      return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName, code), null, password);
+      return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName, second), null, password);
     },
 
     /** A pairing code. One the core refuses throws its error as it is. */

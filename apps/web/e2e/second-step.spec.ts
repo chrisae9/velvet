@@ -1,6 +1,9 @@
 // Two-step sign-in: turned on in Settings with an authenticator app, asked for at sign-in, turned off again.
 import type { Locator, Page } from "@playwright/test";
-import { TEST_PASSWORD, appCode, expect, openApp, signUp, test } from "./fixtures";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { TEST_PASSWORD, appCode, expect, freePort, openApp, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
+import { appUrlOf } from "./ports";
 
 const wrong = (code: string) => String((Number(code) + 500_000) % 1_000_000).padStart(6, "0");
 
@@ -28,8 +31,8 @@ test("two-step sign-in: on, signing in with a code and a recovery code, off", as
 
   // On: the app's key, a wrong code, the right one, the recovery codes.
   const section = await openSection(a);
-  await section.getByRole("button", { name: "Turn on" }).click();
-  await givePassword(a, "Turn on two-step sign-in", "Continue");
+  await section.getByRole("button", { name: "Add an authenticator app" }).click();
+  await givePassword(a, "Set up an authenticator app", "Continue");
   const setup = a.getByRole("dialog", { name: "Set up your authenticator app" });
   await expect(setup.getByRole("img", { name: "QR code for your authenticator app" })).toBeVisible();
   const secret = await setup.getByLabel("Key").inputValue();
@@ -81,5 +84,86 @@ test("two-step sign-in: on, signing in with a code and a recovery code, off", as
   await saved.getByRole("button", { name: "I saved them" }).click();
   await section.getByRole("button", { name: "Turn off" }).click();
   await givePassword(a, "Turn off two-step sign-in?", "Turn off");
-  await expect(section.getByRole("button", { name: "Turn on" })).toBeVisible();
+  await expect(section).toContainText("Ask for a passkey or a code when you sign in.");
+});
+
+test("a passkey: added, signing in with it, removed", async ({ browser, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium has a virtual authenticator");
+  test.slow();
+  // Browsers allow no passkeys on an IP address: this app and its server are on localhost.
+  const app = appUrlOf(Number(process.env.TEST_PARALLEL_INDEX ?? "0")).replace("127.0.0.1", "localhost");
+  const server = await spawnVelvetServer(await freePort(), { WEB_URL: app });
+  const context = await browser.newContext({ baseURL: app });
+  try {
+    const a = await context.newPage();
+    await routeSync(a, server.url);
+    const cdp = await context.newCDPSession(a);
+    await cdp.send("WebAuthn.enable");
+    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    await openApp(a, { paired: false });
+    const { email } = await signUp(a);
+    const db = new DatabaseSync(path.join(server.dataDir, "velvet-server.sqlite3"));
+    db.exec("PRAGMA busy_timeout = 5000; UPDATE accounts SET email_verified = 1");
+    db.close();
+    await a.reload();
+    await openApp(a);
+
+    const section = await openSection(a);
+    await section.getByRole("button", { name: "Add a passkey" }).click();
+    await givePassword(a, "Add a passkey", "Continue");
+    const saved = a.getByRole("dialog", { name: "Save your recovery codes" });
+    await expect(saved.getByRole("listitem")).toHaveCount(10);
+    await saved.getByRole("button", { name: "I saved them" }).click();
+    await expect(section.getByRole("list", { name: "Passkeys" }).getByRole("listitem")).toHaveCount(1);
+    await expect(section).toContainText(/Chrome, .*Passkey · Added/);
+    // The same device again.
+    await section.getByRole("button", { name: "Add a passkey" }).click();
+    await givePassword(a, "Add a passkey", "Continue");
+    const prompt = a.getByRole("dialog", { name: "Add a passkey" });
+    await expect(prompt.getByRole("alert")).toHaveText("You already have a passkey here.");
+    await prompt.getByRole("button", { name: "Cancel" }).click();
+
+    // Another browser, with the passkey synced to it.
+    const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+    expect(credentials).toHaveLength(1);
+    const b = await context.browser()!.newContext({ baseURL: app }).then((c) => c.newPage());
+    await routeSync(b, server.url);
+    const other = await b.context().newCDPSession(b);
+    await other.send("WebAuthn.enable");
+    const second = await other.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    await openApp(b, { paired: false });
+    await b.getByRole("button", { name: "Sign in", exact: true }).click();
+    await b.getByLabel("Email").fill(email);
+    await b.getByLabel("Password").fill(TEST_PASSWORD);
+    await b.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(b.getByText("Or enter a recovery code.")).toBeVisible();
+    // The synced passkey arrives; one that signs wrong is refused, and the next try works.
+    const good = credentials[0]!;
+    const wrongKey = await b.evaluate(async () => {
+      const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
+      return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey))));
+    });
+    await other.send("WebAuthn.addCredential", { authenticatorId: second.authenticatorId, credential: { ...good, privateKey: wrongKey } });
+    await b.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(b.getByRole("alert")).toHaveText("That passkey didn't work.");
+    await other.send("WebAuthn.removeCredential", { authenticatorId: second.authenticatorId, credentialId: good.credentialId });
+    await other.send("WebAuthn.addCredential", { authenticatorId: second.authenticatorId, credential: good });
+    await b.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(b.getByRole("heading", { name: "Two-step sign-in" })).toBeHidden();
+    await expect(b.getByRole("alert")).toBeHidden();
+    await b.context().close();
+
+    // The last one turns it off.
+    await section.getByRole("button", { name: "Remove" }).click();
+    await expect(a.getByRole("dialog", { name: "Remove this passkey?" })).toContainText("This turns off two-step sign-in.");
+    await givePassword(a, "Remove this passkey?", "Remove");
+    await expect(section).toContainText("Ask for a passkey or a code when you sign in.");
+  } finally {
+    await context.close();
+    await server.stop();
+  }
 });

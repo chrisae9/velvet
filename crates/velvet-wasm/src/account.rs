@@ -128,20 +128,85 @@ impl VelvetWasm {
         Ok(signed_in(s))
     }
 
-    /// `{token, client_id, key_format}`. `code`: the second step's.
+    /// `{token, client_id, key_format}`. `code` or `passkey` (a
+    /// `PasskeyAnswer`): the second step's.
     pub async fn login(
         server: String,
         email: String,
         password: String,
         device_name: String,
         code: Option<String>,
+        passkey: Option<String>,
     ) -> Res<String> {
         let api = server_api(&server)?;
-        let s = api
-            .login(&email, &password, &device_name, code.as_deref())
+        let s = match passkey {
+            Some(p) => {
+                api.login_with_passkey(&email, &password, &device_name, &parse("passkey", &p)?)
+                    .await
+            }
+            None => {
+                api.login(&email, &password, &device_name, code.as_deref())
+                    .await
+            }
+        };
+        Ok(signed_in(s.map_err(js_err)?))
+    }
+
+    /// `SecondStepOptions`.
+    #[wasm_bindgen(js_name = secondStepOptions)]
+    pub async fn second_step_options(
+        server: String,
+        email: String,
+        password: String,
+    ) -> Res<String> {
+        let api = server_api(&server)?;
+        to_json(
+            &api.second_step_options(&email, &password)
+                .await
+                .map_err(js_err)?,
+        )
+    }
+
+    /// `PasskeySetup`.
+    #[wasm_bindgen(js_name = secondStepPasskey)]
+    pub async fn second_step_passkey(
+        server: String,
+        token: String,
+        password: String,
+    ) -> Res<String> {
+        let (api, s) = (server_api(&server)?, session(token)?);
+        to_json(
+            &api.second_step_passkey(&s, &password)
+                .await
+                .map_err(js_err)?,
+        )
+    }
+
+    /// `made`: a `NewPasskey`. As `secondStepConfirm`.
+    #[wasm_bindgen(js_name = secondStepPasskeyConfirm)]
+    pub async fn second_step_passkey_confirm(
+        server: String,
+        token: String,
+        made: String,
+    ) -> Res<String> {
+        let (api, s) = (server_api(&server)?, session(token)?);
+        let codes = api
+            .second_step_passkey_confirm(&s, &parse("passkey", &made)?)
+            .await;
+        to_json(&codes.map_err(js_err)?)
+    }
+
+    #[wasm_bindgen(js_name = secondStepPasskeyRemove)]
+    pub async fn second_step_passkey_remove(
+        server: String,
+        token: String,
+        password: String,
+        id: String,
+    ) -> Res<()> {
+        let (api, s) = (server_api(&server)?, session(token)?);
+        api.second_step_passkey_remove(&s, &password, &id)
             .await
-            .map_err(js_err)?;
-        Ok(signed_in(s))
+            .map_err(js_err)
     }
 
     /// `{token, client_id, key_format}` from a pairing code's grant.

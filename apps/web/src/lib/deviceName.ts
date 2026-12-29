@@ -17,7 +17,10 @@ function system(ua: string): string {
   return "an unknown system";
 }
 
+/** "<Browser>, <OS>". */
+export const browserName = (userAgent: string): string => `${browser(userAgent)}, ${system(userAgent)}`;
+
 /** This browser's name on the account's device list: "Velvet web on <Browser>, <OS>", at most 100 characters. */
 export function webDeviceName(userAgent: string): string {
-  return `Velvet web on ${browser(userAgent)}, ${system(userAgent)}`.slice(0, 100);
+  return `Velvet web on ${browserName(userAgent)}`.slice(0, 100);
 }

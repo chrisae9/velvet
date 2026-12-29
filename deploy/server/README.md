@@ -164,7 +164,7 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST second-step/app` | device + password | `{password}` → `{secret, uri}`: a new secret for an authenticator app (`uri` for its QR code). It counts once confirmed, within 15 minutes. |
 | `POST second-step/app/confirm` | device    | `{code}` → `{recovery_codes}`: turns it on, with ten recovery codes, or moves it to another app (`null`: the codes stay). `401 wrong_code`, `409 setup_expired`. |
 | `POST second-step/recovery-codes` | device + password | `{password}` → `{recovery_codes}`: ten new ones; the old stop working. `409 second_step_off`. |
-| `POST second-step/passkeys` | device + password | `{password}` → `{challenge, rp_id, algorithms, user_id, user_name, exclude}`, for the browser to make a passkey. `409 passkeys_unavailable` unless `WEB_URL` is `https://` with a host name (or `localhost`). |
+| `POST second-step/passkeys` | device + password | `{password}` → `{challenge, rp_id, algorithms, user_id, user_name, exclude}`, for the browser to make a passkey. `409 passkeys_unavailable` unless `WEB_URL` is `https://` with a host name (or `localhost`). Passkeys belong to that address: after changing it, none of the old ones work, so people need their app or a recovery code. |
 | `POST second-step/passkeys/confirm` | device | `{name, id, client_data, authenticator_data, public_key}` → `{recovery_codes}` (`null` when it was on). `400 passkey_refused`, `409 setup_expired`. |
 | `POST second-step/passkeys/remove` | device + password | `{password, id}` → `204`. Removing the last one, without an authenticator app, turns it off. |
 | `POST second-step/off` | device + password | `{password}` → `204`: turns it off, forgetting the app, the passkeys and the recovery codes. |

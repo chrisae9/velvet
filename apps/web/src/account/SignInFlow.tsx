@@ -393,7 +393,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
   }
 
   if (start === "signin" && second) {
-    return <CodeForm busy={busy} status={status("Signing in…")} error={errorLine} onSubmit={(code) => void run({ op: "login", server, email, password, code })} onBack={back} />;
+    return <CodeForm server={server} email={email} password={password} busy={busy} status={status("Signing in…")} error={errorLine} onSubmit={(second) => void run({ op: "login", server, email, password, ...second })} onBack={back} />;
   }
 
   if (start === "signin") {

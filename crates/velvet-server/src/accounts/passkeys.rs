@@ -11,15 +11,17 @@
 //!   account can use; `passkey` is `{challenge, rp_id, credentials}`.
 //!
 //! Bytes are base64url. A challenge is for one account and one purpose, works
-//! once, and lives in memory for a few minutes. The keys' counters aren't
+//! once, for a few minutes, until the server restarts. The keys' counters aren't
 //! kept: synced passkeys don't count, and a clone couldn't be told apart.
 //! Attestation isn't asked for: the person's own browser says what it made.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use ring::digest::{SHA256, digest};
+use ring::hmac;
 use ring::signature::{ECDSA_P256_SHA256_ASN1, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
@@ -27,8 +29,8 @@ use serde_json::{Value, json};
 
 use super::api::{ApiError, ApiResult, check_password, device_caller, json, no_content, read_json};
 use super::db::{Account, Db, Result as DbResult};
-use super::second_step::{IS_ON, new_recovery_codes, set_recovery_codes, with_password};
-use super::secret::{base64url, base64url_decode, check_name, new_token};
+use super::second_step::{IS_ON, new_recovery_codes, random, set_recovery_codes, with_password};
+use super::secret::{base64url, base64url_decode, check_name};
 use crate::mail::{self, SecondStep};
 use crate::{AppState, config::Config};
 
@@ -36,8 +38,6 @@ use crate::{AppState, config::Config};
 /// authenticator offers one of.
 const ALGORITHMS: [i32; 2] = [-7, -257];
 const CHALLENGE_MS: i64 = 5 * 60 * 1000;
-/// Unanswered challenges kept per account; the oldest goes first.
-const CHALLENGES: usize = 10;
 const MAX_PASSKEYS: i64 = 20;
 /// WebAuthn's own limit.
 const MAX_ID_BYTES: usize = 1023;
@@ -77,43 +77,62 @@ impl For {
     }
 }
 
-struct Challenge {
-    value: String,
-    account: i64,
-    purpose: For,
-    until_ms: i64,
+/// Challenges carry their account, purpose and time under a MAC, so none has to
+/// be kept until it is answered and no number of new ones pushes one out. Only
+/// the answered ones are remembered, until they'd expire.
+pub(crate) struct Challenges {
+    key: hmac::Key,
+    used: Mutex<HashMap<String, i64>>,
 }
 
-/// The challenges that wait for an answer, oldest first.
-#[derive(Default)]
-pub(crate) struct Challenges(Mutex<Vec<Challenge>>);
+impl Default for Challenges {
+    fn default() -> Self {
+        Challenges {
+            key: hmac::Key::new(hmac::HMAC_SHA256, &random::<32>()),
+            used: Mutex::default(),
+        }
+    }
+}
+
+/// Random bytes, then when it expires (ms); the MAC follows.
+const NONCE: usize = 16;
+const SIGNED: usize = NONCE + 8;
 
 impl Challenges {
+    fn mac_input(account: i64, purpose: For, signed: &[u8]) -> Vec<u8> {
+        let mut m = purpose.kind().as_bytes().to_vec();
+        m.extend(account.to_be_bytes());
+        m.extend(signed);
+        m
+    }
+
     fn make(&self, account: i64, purpose: For, now_ms: i64) -> String {
-        let value = new_token();
-        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        all.retain(|c| c.until_ms > now_ms);
-        if all.iter().filter(|c| c.account == account).count() >= CHALLENGES
-            && let Some(oldest) = all.iter().position(|c| c.account == account)
-        {
-            all.remove(oldest);
-        }
-        all.push(Challenge {
-            value: value.clone(),
-            account,
-            purpose,
-            until_ms: now_ms + CHALLENGE_MS,
-        });
-        value
+        let mut value = random::<NONCE>().to_vec();
+        value.extend((now_ms + CHALLENGE_MS).to_be_bytes());
+        let mac = hmac::sign(&self.key, &Self::mac_input(account, purpose, &value));
+        value.extend(mac.as_ref());
+        base64url(&value)
     }
 
     /// Uses `value` up: whether it was made for this and still counts.
     fn take(&self, value: &str, account: i64, purpose: For, now_ms: i64) -> bool {
-        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let found = all.iter().position(|c| {
-            c.value == value && c.account == account && c.purpose == purpose && c.until_ms > now_ms
-        });
-        found.map(|i| all.remove(i)).is_some()
+        let Some(bytes) = base64url_decode(value) else {
+            return false;
+        };
+        let Some((signed, mac)) = bytes.split_at_checked(SIGNED) else {
+            return false;
+        };
+        if hmac::verify(&self.key, &Self::mac_input(account, purpose, signed), mac).is_err() {
+            return false;
+        }
+        let until_ms = i64::from_be_bytes(signed[NONCE..].try_into().expect("8 bytes"));
+        if until_ms <= now_ms {
+            return false;
+        }
+        let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        used.retain(|_, until| *until > now_ms);
+        // The bytes again, not `value`: they have one spelling.
+        used.insert(base64url(&bytes), until_ms).is_none()
     }
 }
 
@@ -558,19 +577,21 @@ mod tests {
         assert!(!c.take(&one, 1, For::SigningIn, CHALLENGE_MS));
         assert!(c.take(&one, 1, For::SigningIn, CHALLENGE_MS - 1));
         assert!(!c.take(&one, 1, For::SigningIn, 0));
-        // Another account's don't push it out; its own do.
+        // Any number of others don't push one out, and a changed one is none.
         let one = c.make(1, For::SigningIn, 0);
-        for _ in 0..CHALLENGES * 2 {
-            c.make(2, For::SigningIn, 0);
+        for _ in 0..1000 {
+            c.make(1, For::SigningIn, 0);
         }
-        assert_eq!(c.0.lock().unwrap().len(), CHALLENGES + 1);
-        for _ in 0..CHALLENGES {
-            c.make(1, For::Adding, 0);
-        }
-        assert!(!c.take(&one, 1, For::SigningIn, 0));
-        // Expired ones go.
-        c.make(3, For::Adding, CHALLENGE_MS);
-        assert_eq!(c.0.lock().unwrap().len(), 1);
+        let mut late = base64url_decode(&one).unwrap();
+        late[SIGNED - 1] ^= 1;
+        assert!(!c.take(&base64url(&late), 1, For::SigningIn, 0));
+        assert!(!c.take(&one[..20], 1, For::SigningIn, 0));
+        assert!(!Challenges::default().take(&one, 1, For::SigningIn, 0));
+        assert!(c.take(&one, 1, For::SigningIn, 0));
+        // The used ones go once they'd be too old anyway.
+        let next = c.make(1, For::SigningIn, CHALLENGE_MS);
+        assert!(c.take(&next, 1, For::SigningIn, CHALLENGE_MS));
+        assert_eq!(c.used.lock().unwrap().len(), 1);
     }
 
     /// An RS256 key and signature made with Node's `crypto`.
