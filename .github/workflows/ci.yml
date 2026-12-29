@@ -1019,6 +1019,7 @@ jobs:
         run: |
           xcodebuild -version
           A=apps/mobile/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+          set +e
           ls -R "$A" | grep -i -B3 xcprivacy
           for f in "$A/Runner" "$A"/Frameworks/*.framework; do
             b="$f"; [ -d "$f" ] && b="$f/$(basename "$f" .framework)"
