@@ -1014,18 +1014,6 @@ jobs:
       - name: Build the release archive (unsigned)
         run: flutter build ipa --release --no-codesign
         working-directory: apps/mobile
-      - name: TEMP facts
-        if: always()
-        run: |
-          xcodebuild -version
-          A=apps/mobile/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
-          set +e
-          ls -R "$A" | grep -i -B3 xcprivacy
-          for f in "$A/Runner" "$A"/Frameworks/*.framework; do
-            b="$f"; [ -d "$f" ] && b="$f/$(basename "$f" .framework)"
-            echo "== $b"; nm -u "$b" 2>/dev/null | grep -E '_(f?l?stat(at)?(64)?|getattrlist.*|fgetattrlist|f?statv?fs|mach_absolute_time)$' || true
-          done
-          plutil -p "$A/Info.plist"
       - name: Server log
         if: always()
         run: cat "$RUNNER_TEMP/velvet-server.log" || true
@@ -1037,17 +1025,17 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     env:
-      KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
-      ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
-      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+      APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - name: Check the secrets
         env:
-          PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+          APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
-          for v in KEY_ID ISSUER_ID TEAM_ID PRIVATE_KEY; do
+          for v in APPSTORE_KEY_ID APPSTORE_ISSUER_ID APPLE_TEAM_ID APPSTORE_PRIVATE_KEY; do
             if [ -z "${!v}" ]; then
-              echo "::error::App Store Connect secret missing: $v (see apps/mobile/README.md, TestFlight)"
+              echo "::error::repository secret missing: $v (see iOS in apps/mobile/README.md)"
               exit 1
             fi
           done
@@ -1060,23 +1048,23 @@ jobs:
       # Xcode makes the certificate (kept by Apple) and the profile by itself.
       - name: Sign
         env:
-          PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+          APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
           mkdir -p "$RUNNER_TEMP/keys"
-          printf '%s\n' "$PRIVATE_KEY" > "$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8"
+          printf '%s\n' "$APPSTORE_PRIVATE_KEY" > "$RUNNER_TEMP/keys/AuthKey_$APPSTORE_KEY_ID.p8"
           plutil -create xml1 "$RUNNER_TEMP/export.plist"
           plutil -insert method -string app-store-connect "$RUNNER_TEMP/export.plist"
           plutil -insert signingStyle -string automatic "$RUNNER_TEMP/export.plist"
-          plutil -insert teamID -string "$TEAM_ID" "$RUNNER_TEMP/export.plist"
+          plutil -insert teamID -string "$APPLE_TEAM_ID" "$RUNNER_TEMP/export.plist"
           plutil -insert manageAppVersionAndBuildNumber -bool false "$RUNNER_TEMP/export.plist"
           xcodebuild -exportArchive \
             -archivePath apps/mobile/build/ios/archive/Runner.xcarchive \
             -exportPath "$RUNNER_TEMP/ipa" \
             -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8" \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER_ID"
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$APPSTORE_KEY_ID.p8" \
+            -authenticationKeyID "$APPSTORE_KEY_ID" \
+            -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID"
       # The Keychain (the session, the encryption key) needs this entitlement,
       # and the archive had no signature to take it from.
       - name: Check the signature
@@ -1088,7 +1076,7 @@ jobs:
       - name: Upload
         env:
           API_PRIVATE_KEYS_DIR: ${{ runner.temp }}/keys
-        run: xcrun altool --upload-app -f "$RUNNER_TEMP"/ipa/*.ipa --api-key "$KEY_ID" --api-issuer "$ISSUER_ID"
+        run: xcrun altool --upload-app -f "$RUNNER_TEMP"/ipa/*.ipa --api-key "$APPSTORE_KEY_ID" --api-issuer "$APPSTORE_ISSUER_ID"
       - name: Remove the key
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"
