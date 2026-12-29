@@ -4,6 +4,9 @@ import type { PasskeyRequest } from "../core/generated/PasskeyRequest";
 import type { PasskeySetup } from "../core/generated/PasskeySetup";
 import { browserName } from "./deviceName";
 
+/** How old a challenge may be to be used: the server takes it for 5 minutes. */
+export const CHALLENGE_MS = 4 * 60 * 1000;
+
 const encode = (bytes: ArrayBuffer): string =>
   btoa(Array.from(new Uint8Array(bytes), (b) => String.fromCharCode(b)).join(""))
     .replaceAll("+", "-")

@@ -3,13 +3,12 @@ import { Alert, Box, Button, TextField, Typography } from "@mui/material";
 import type { SecondStepOptions } from "../core/generated/SecondStepOptions";
 import { EngineError, type Second } from "../engine/rpc";
 import { errorText } from "../lib/errorText";
-import { askPasskey, passkeysWork } from "../lib/passkey";
+import { CHALLENGE_MS, askPasskey, passkeysWork } from "../lib/passkey";
 import { useEngine } from "../state/EngineProvider";
 
-/** How old a challenge may be to be used: the server takes it for 5 minutes. */
-const CHALLENGE_MS = 4 * 60 * 1000;
 /** Until what the account can use is asked for again after a failure. */
 const RETRY_MS = 10_000;
+const RETRIES = 5;
 
 /** The password was right, and the account has two-step sign-in on. */
 export const needsCode = (e: unknown): boolean => e instanceof EngineError && e.code === "second_step_required";
@@ -40,6 +39,8 @@ export function CodeForm({ server, email, password, busy, status, error, onSubmi
   const [options, setOptions] = useState<SecondStepOptions | null | undefined>(undefined);
   /** When the challenge came; null: there is none to use. */
   const [since, setSince] = useState<number | null>(null);
+  /** Counts up to ask for another challenge. */
+  const [renewals, setRenewals] = useState(0);
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
 
@@ -57,6 +58,7 @@ export function CodeForm({ server, email, password, busy, status, error, onSubmi
     if (busy) return;
     let stale = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let retries = RETRIES;
     const load = () =>
       void read().then(
         (o) => {
@@ -68,7 +70,7 @@ export function CodeForm({ server, email, password, busy, status, error, onSubmi
           if (stale) return;
           // Codes can be entered meanwhile.
           setOptions((o) => o ?? null);
-          timer = setTimeout(load, RETRY_MS);
+          if (retries-- > 0) timer = setTimeout(load, RETRY_MS);
         },
       );
     load();
@@ -76,23 +78,23 @@ export function CodeForm({ server, email, password, busy, status, error, onSubmi
       stale = true;
       clearTimeout(timer);
     };
-  }, [busy, read]);
+  }, [busy, read, renewals]);
 
   const request = passkeysWork(options?.passkey?.rp_id) ? options?.passkey : null;
   // At once, from the click: Safari shows its sheet only then.
   const ask = async () => {
     if (!request || since === null) return;
+    if (Date.now() - since > CHALLENGE_MS) {
+      // Another click then, as the browser wants one right before.
+      setSince(null);
+      setRenewals((n) => n + 1);
+      setRefused("That took too long. Try again.");
+      return;
+    }
     setAsking(true);
     setRefused(null);
     try {
-      let current = request;
-      if (Date.now() - since > CHALLENGE_MS) {
-        const now = await read();
-        setOptions(now);
-        setSince(Date.now());
-        current = now?.passkey ?? request;
-      }
-      const passkey = await askPasskey(current);
+      const passkey = await askPasskey(request);
       setSince(null);
       onSubmit({ passkey });
     } catch (e) {

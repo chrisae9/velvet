@@ -7,7 +7,7 @@ import type { PasskeySetup } from "../core/generated/PasskeySetup";
 import type { SecondStep } from "../core/generated/SecondStep";
 import { EngineError } from "../engine/rpc";
 import { fullDate, localTz } from "../lib/dateLabels";
-import { canAddPasskey, createPasskey } from "../lib/passkey";
+import { CHALLENGE_MS, canAddPasskey, createPasskey } from "../lib/passkey";
 import { useEngine } from "../state/EngineProvider";
 import { CopyButton } from "./CopyButton";
 import { PasswordPrompt, passwordErrorText } from "./PasswordPrompt";
@@ -146,7 +146,10 @@ export function SecondStepPanel() {
       {passkeySetup !== null && (
         <PasskeyDialog
           setup={passkeySetup}
-          onClose={() => setPasskeySetup(null)}
+          onClose={() => {
+            setPasskeySetup(null);
+            read();
+          }}
           onAdded={(made) => {
             setPasskeySetup(null);
             setCodes(made);
@@ -164,13 +167,22 @@ function PasskeyDialog({ setup, onAdded, onClose }: { setup: PasskeySetup; onAdd
   const engine = useEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [since] = useState(() => Date.now());
+  // The server takes a setup once: after that, or too late, only starting over helps.
+  const [over, setOver] = useState(false);
 
   const create = async () => {
     if (!engine) return;
+    if (Date.now() - since > CHALLENGE_MS) {
+      setError("That took too long. Start again.");
+      setOver(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const made = await createPasskey(setup);
+      setOver(true);
       onAdded(await engine.call<string[] | null>({ op: "secondStepPasskeyConfirm", made }));
     } catch (e) {
       setError(passwordErrorText(e));
@@ -187,9 +199,9 @@ function PasskeyDialog({ setup, onAdded, onClose }: { setup: PasskeySetup; onAdd
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={busy}>
-          Cancel
+          {over ? "Close" : "Cancel"}
         </Button>
-        <Button variant="contained" onClick={() => void create()} disabled={busy} autoFocus>
+        <Button variant="contained" onClick={() => void create()} disabled={busy || over} autoFocus>
           Create passkey
         </Button>
       </DialogActions>
