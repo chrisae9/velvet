@@ -1026,8 +1026,8 @@ jobs:
             echo "== $b"; nm -u "$b" 2>/dev/null | grep -E '_(f?l?stat(at)?(64)?|getattrlist.*|fgetattrlist|f?statv?fs|mach_absolute_time)$' || true
           done
           plutil -p "$A/Info.plist"
-          xcrun altool --help 2>&1 | head -150
-          xcodebuild -help | sed -n '/exportOptionsPlist:/,$p' | head -120
+          xcodebuild -help | grep -A200 'Available keys for -exportOptionsPlist'
+          xcodebuild -help | grep -iE 'authenticationKey|allowProvisioningUpdates'
       - name: Server log
         if: always()
         run: cat "$RUNNER_TEMP/velvet-server.log" || true
@@ -1090,7 +1090,7 @@ jobs:
       - name: Upload
         env:
           API_PRIVATE_KEYS_DIR: ${{ runner.temp }}/keys
-        run: xcrun altool --upload-app --type ios -f "$RUNNER_TEMP"/ipa/*.ipa --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
+        run: xcrun altool --upload-app -f "$RUNNER_TEMP"/ipa/*.ipa --api-key "$KEY_ID" --api-issuer "$ISSUER_ID"
       - name: Remove the key
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"

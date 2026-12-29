@@ -67,7 +67,7 @@ void main() {
     await _picture(tester, '1-signed-out');
 
     final scope = VelvetScope.of(tester.element(welcome));
-    // The question comes once, on leaving Welcome; asked for below instead.
+    // The question comes once, on leaving Welcome: not here.
     scope.settings.askedNotifications = true;
     final version = await scope.platform.version();
     expect(version.name, isNotEmpty);
@@ -171,12 +171,11 @@ void main() {
     expect(find.text('${version.name} (${version.code})'), findsOneWidget);
     await _picture(tester, '7-about');
 
-    // Last: iOS's own question stays on top of the app.
     unawaited(router.push('/settings/permissions'));
     await tester.pump(const Duration(seconds: 2));
     expect(find.text('Battery'), findsNothing);
-    await tester.tap(find.text('Allow'));
-    await tester.pump(const Duration(seconds: 2));
+    // The provisional permission from above counts.
+    expect(find.textContaining('Allowed. Shows your reminders'), findsOne);
     await _picture(tester, '8-permissions');
   }, timeout: const Timeout(Duration(minutes: 8)));
 }
