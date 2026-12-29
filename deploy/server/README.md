@@ -201,8 +201,10 @@ again when a webhook comes, once a day, and on `admin billing-refresh`; a webhoo
 never used. `502 billing_unavailable` when Stripe can't be reached.
 
 **Refunds:** when a subscription's last payment has been refunded in full, by you or by Stripe, the
-server cancels that subscription at once. A partial refund, or one of an earlier payment, cancels
-nothing. To give someone their money back and let them keep syncing, use `comp` afterwards.
+server cancels that subscription, at once with the webhook and else within a day. It stays cancelled
+if you cancel the refund or the refund fails later. A partial refund, one of an earlier payment, and a
+dispute cancel nothing. To give someone their money back and let them keep syncing, use `comp`
+afterwards.
 
 "device + password": a device session (an agent token gets `403 device_required`) and the
 account's password (`401 wrong_password`). Names (`device_name`, token `name`) are trimmed and

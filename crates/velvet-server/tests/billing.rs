@@ -33,8 +33,10 @@ struct Fake {
     /// Paid invoices: amount and time in seconds.
     invoices: Vec<(i64, i64)>,
     /// Charges: their payment and whether all of it was refunded. The newest
-    /// invoice was paid with `pi_new`, if there is any.
+    /// invoice was paid with those named `pi_new…`.
     charges: Vec<(&'static str, bool)>,
+    /// The key may not read charges.
+    no_charges: bool,
     open_pages: Vec<String>,
     calls: Vec<(String, HashMap<String, String>)>,
     /// Answer every call with this status.
@@ -118,17 +120,21 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
             assert_eq!(form["subscription"], "sub_1");
             assert_eq!((&*form["status"], &*form["limit"]), ("paid", "1"));
             assert_eq!(form["expand[]"], "data.payments");
-            let payment = json!({ "status": "paid", "payment": { "type": "payment_intent", "payment_intent": "pi_new" } });
-            let payments = if s.charges.is_empty() {
-                vec![]
-            } else {
-                vec![payment]
-            };
+            let mut paid: Vec<&str> = s.charges.iter().map(|c| c.0).collect();
+            paid.retain(|p| p.starts_with("pi_new"));
+            paid.dedup();
+            let payment = |p: &&str| json!({ "status": "paid", "payment": { "type": "payment_intent", "payment_intent": p } });
+            let payments: Vec<Value> = paid.iter().map(payment).collect();
             json!({ "data": [{ "payments": { "data": payments } }] })
         }
+        "GET charges" if s.no_charges => {
+            let error = json!({ "error": { "type": "invalid_request_error" } });
+            return (StatusCode::FORBIDDEN, error.to_string());
+        }
         "GET charges" => {
+            let asked = |c: &&(&str, bool)| c.0 == form["payment_intent"];
             let charge = |(payment, refunded): &(&str, bool)| json!({ "payment_intent": payment, "refunded": refunded });
-            json!({ "data": s.charges.iter().map(charge).collect::<Vec<_>>() })
+            json!({ "data": s.charges.iter().filter(asked).map(charge).collect::<Vec<_>>() })
         }
         "GET invoices" => {
             let invoice = |(paid, at): &(i64, i64)| json!({ "amount_paid": paid, "status_transitions": { "paid_at": at } });
@@ -168,6 +174,7 @@ async fn fake(State(stripe): State<Stripe>, req: Request) -> (StatusCode, String
             let sub = s.subscriptions.iter_mut().find(|x| x["id"] == id);
             let sub = sub.expect("a known subscription");
             sub["status"] = json!("canceled");
+            sub["ended_at"] = json!(now_ms() / 1000);
             sub.clone()
         }
         other => panic!("unexpected call {other}"),
@@ -859,6 +866,7 @@ async fn a_full_refund_of_the_last_payment_cancels() {
         vec![("pi_new", false)],
         vec![("pi_new", false), ("pi_old", true)],
         vec![("pi_old", true)],
+        vec![("pi_new", true), ("pi_new2", false)],
     ] {
         let b = billed().await;
         let (_, token) = b.subscribed(subscription("active", until)).await;
@@ -879,13 +887,22 @@ async fn a_full_refund_of_the_last_payment_cancels() {
             b.server.service.sweep().await;
         }
         assert!(cancelled(&b));
-        assert_eq!(b.me(&token).await["status"], "canceled");
+        let me = b.me(&token).await;
+        assert_eq!(me["status"], "canceled");
+        assert!(me["paid_until"].as_i64().unwrap() <= now_ms());
         // Once.
         if webhook {
             assert_eq!(b.event("charge", "cus_1").await, 200);
             assert!(!cancelled(&b));
         }
     }
+    // While Stripe tries to collect the next payment.
+    let b = billed().await;
+    let (_, token) = b.subscribed(subscription("past_due", until)).await;
+    b.stripe.lock().unwrap().charges = vec![("pi_new", true), ("pi_new2", true)];
+    assert_eq!(b.event("charge", "cus_1").await, 200);
+    assert!(cancelled(&b));
+    assert_eq!(b.me(&token).await["status"], "canceled");
     // A free account and a trial are left alone.
     for sub in [free(until, "free1"), subscription("trialing", until)] {
         let b = billed().await;
@@ -907,6 +924,30 @@ async fn a_refund_that_couldnt_cancel_is_tried_again() {
     assert_eq!(b.me(&token).await["status"], "active");
     b.stripe.lock().unwrap().keeps = false;
     assert_eq!(b.event("charge", "cus_1").await, 200);
+    assert_eq!(b.me(&token).await["status"], "canceled");
+}
+
+#[tokio::test]
+async fn a_refund_check_that_fails_is_tried_again_and_holds_up_nothing() {
+    // Sync goes read-only three days after `until`, with an email.
+    let b = billed().await;
+    let until = now_ms();
+    let (_, token) = b.subscribed(subscription("past_due", until)).await;
+    b.stripe.lock().unwrap().charges = vec![("pi_new", true)];
+    b.stripe.lock().unwrap().no_charges = true;
+    b.clock.advance(4 * DAY);
+    b.server.service.sweep().await;
+    assert_eq!(b.me(&token).await["status"], "past_due");
+    // The first is from signing up.
+    let sent = mails(&b.mailer, 2).await;
+    assert_eq!(sent[1].subject, "Velvet sync is paused");
+    // The next day it fails again, and an hour later it works.
+    b.clock.advance(DAY + Duration::from_secs(60));
+    b.server.service.sweep().await;
+    assert_eq!(b.me(&token).await["status"], "past_due");
+    b.stripe.lock().unwrap().no_charges = false;
+    b.clock.advance(Duration::from_secs(3600));
+    b.server.service.sweep().await;
     assert_eq!(b.me(&token).await["status"], "canceled");
 }
 

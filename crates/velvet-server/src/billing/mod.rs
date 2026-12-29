@@ -77,6 +77,9 @@ impl Service {
 #[derive(Debug)]
 pub(crate) enum Failed {
     Stripe(StripeError),
+    /// What was paid for is known and stored, but not whether it was refunded,
+    /// or the refunded subscription couldn't be cancelled.
+    Refund(StripeError),
     Db(DbError),
 }
 
@@ -84,6 +87,7 @@ impl std::fmt::Display for Failed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Failed::Stripe(e) => e.fmt(f),
+            Failed::Refund(e) => write!(f, "checking for a refund: {e}"),
             Failed::Db(e) => e.fmt(f),
         }
     }
@@ -104,7 +108,7 @@ impl From<DbError> for Failed {
 impl From<Failed> for ApiError {
     fn from(e: Failed) -> ApiError {
         match e {
-            Failed::Stripe(e) => {
+            Failed::Stripe(e) | Failed::Refund(e) => {
                 warn!(error = %e, "billing: Stripe failed");
                 ApiError::new(StatusCode::BAD_GATEWAY, "billing_unavailable")
             }
@@ -233,11 +237,7 @@ async fn first_payment(service: &Service, customer: &str) -> Result<Option<i64>,
 }
 
 /// Whether the last payment for `subscription` was refunded in full.
-async fn refunded(
-    service: &Service,
-    customer: &str,
-    subscription: &str,
-) -> Result<bool, StripeError> {
+async fn refunded(service: &Service, subscription: &str) -> Result<bool, StripeError> {
     let query = [
         ("subscription", subscription),
         ("status", "paid"),
@@ -253,20 +253,18 @@ async fn refunded(
         .filter(|p| p["status"] == "paid")
         .filter_map(|p| p["payment"]["payment_intent"].as_str())
         .collect();
-    // Nothing was charged: a trial, or a free account.
-    if payments.is_empty() {
-        return Ok(false);
+    for payment in &payments {
+        let query = [("payment_intent", *payment), ("limit", "100")];
+        let charges = service.client.get("charges", &query).await?;
+        let charges = charges["data"].as_array().map_or(&[][..], Vec::as_slice);
+        // Stripe says `refunded` only once all of it is. A payment has failed
+        // charges too, for each card that was refused.
+        if !charges.iter().any(|c| c["refunded"] == true) {
+            return Ok(false);
+        }
     }
-    let query = [("customer", customer), ("limit", "100")];
-    let charges = service.client.get("charges", &query).await?;
-    let charges = charges["data"].as_array().map_or(&[][..], Vec::as_slice);
-    // Stripe says `refunded` only once all of it is. A payment has failed
-    // charges too, for each card that was refused.
-    Ok(payments.iter().all(|payment| {
-        charges
-            .iter()
-            .any(|c| c["payment_intent"] == *payment && c["refunded"] == true)
-    }))
+    // With no payment nothing was charged: a trial, or a free account.
+    Ok(!payments.is_empty())
 }
 
 /// Cancels `account`'s subscription if its last payment was refunded in full:
@@ -274,17 +272,26 @@ async fn refunded(
 /// too, as the seller. Call it holding the account's lock, right after [`ask`].
 async fn end_refunded(state: &AppState, service: &Service, account: Account) -> Result<(), Failed> {
     let b = &account.billing;
-    let (Some(customer), Some(subscription)) = (&b.customer, &b.subscription) else {
+    let Some(subscription) = &b.subscription else {
         return Ok(());
     };
-    if b.status.as_deref() != Some("active")
-        || b.free
-        || !refunded(service, customer, subscription).await?
+    // Also while Stripe still tries to collect the next payment.
+    let charges = b
+        .status
+        .as_deref()
+        .is_some_and(|s| is_running(s) && s != "trialing");
+    if !charges || b.free {
+        return Ok(());
+    }
+    if !refunded(service, subscription)
+        .await
+        .map_err(Failed::Refund)?
     {
         return Ok(());
     }
     let path = format!("subscriptions/{subscription}");
-    service.client.delete(&path).await?;
+    let cancelled = service.client.delete(&path).await;
+    cancelled.map_err(Failed::Refund)?;
     info!(
         account = account.id,
         "billing: the last payment was refunded; the subscription is cancelled"
@@ -342,8 +349,18 @@ pub(crate) async fn refresh(
     account: &Account,
 ) -> Result<(), Failed> {
     if let Some((_guard, account)) = lock(state, service, account).await? {
+        let checked_ms = account.billing.checked_ms;
         let account = ask(state, service, account).await?;
-        end_refunded(state, service, account).await?;
+        let (id, billing) = (account.id, account.billing.clone());
+        if let Err(e) = end_refunded(state, service, account).await {
+            // Still due, so that the next hour's check tries again.
+            let billing = Billing {
+                checked_ms,
+                ..billing
+            };
+            state.db.set_billing(id, billing).await?;
+            return Err(e);
+        }
     }
     Ok(())
 }
@@ -362,6 +379,11 @@ pub(crate) async fn refresh_due(
             Ok(()) => asked += 1,
             Err(Failed::Stripe(e)) if !e.is_general() => {
                 warn!(account = account.id, error = %e, "billing: asking about an account failed");
+                failed += 1;
+            }
+            // The rest, and the notices after it, don't depend on this.
+            Err(Failed::Refund(e)) => {
+                warn!(account = account.id, error = %e, "billing: checking for a refund failed");
                 failed += 1;
             }
             Err(e) => return Err(e),
