@@ -1006,15 +1006,11 @@ impl Db {
         .await
     }
 
-    /// The accounts with a confirmed address that still wait for their free
-    /// subscription. Those who agreed before `before_ms` are given up on.
+    /// The accounts that still wait for their free subscription. Those who agreed before `before_ms` are given up on.
     pub(crate) async fn waiting_free_signups(&self, before_ms: i64) -> Result<Vec<i64>> {
         self.run(move |conn| {
             conn.execute("DELETE FROM free_signups WHERE agreed_ms < ?1", [before_ms])?;
-            let mut waiting = conn.prepare(
-                "SELECT f.account_id FROM free_signups f JOIN accounts a ON a.id = f.account_id
-                 WHERE a.email_verified = 1",
-            )?;
+            let mut waiting = conn.prepare("SELECT account_id FROM free_signups")?;
             let ids = waiting.query_map([], |r| r.get(0))?;
             Ok(ids.collect::<rusqlite::Result<Vec<i64>>>()?)
         })

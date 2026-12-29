@@ -320,6 +320,7 @@ test("email unconfirmed shows and resend answers", async ({ freshPage: page }) =
     const email = `t-${randomUUID()}@example.test`;
     await settings.getByRole("textbox", { name: "Email" }).fill(email);
     await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await settings.getByLabel("Repeat password").fill(TEST_PASSWORD);
     await settings.getByRole("button", { name: "Create account" }).click();
     await settings.getByRole("checkbox", { name: "I've saved them" }).check();
     await settings.getByRole("button", { name: "Continue" }).click();

@@ -403,7 +403,7 @@ pub(crate) async fn sweep(state: &AppState) {
     match waiting {
         Ok(waiting) => {
             for account in waiting {
-                start_free(state, account).await;
+                make_free(state, account).await;
             }
         }
         Err(e) => warn!(error = %e, "billing: listing the free sign-ups failed"),
@@ -728,15 +728,21 @@ fn check_terms(service: &Service, consent: &str, country: Option<&str>) -> Resul
 }
 
 /// Makes the free subscription `account` signed up for, if it did and doesn't
-/// have it yet. The address must be confirmed, if that is needed. After a
-/// failure the sweeper tries again.
-pub(crate) async fn start_free(state: &AppState, account: i64) {
-    if let Err(e) = try_start_free(state, account).await {
+/// have it yet. Someone is waiting: after 10 seconds it goes on without them.
+pub(crate) async fn start_free(state: &Arc<AppState>, account: i64) {
+    let state = state.clone();
+    let making = tokio::spawn(async move { make_free(&state, account).await });
+    let _ = tokio::time::timeout(Duration::from_secs(10), making).await;
+}
+
+/// The address must be confirmed. After a failure the sweeper tries again.
+async fn make_free(state: &AppState, account: i64) {
+    if let Err(e) = try_make_free(state, account).await {
         warn!(account, error = %e, "billing: a free subscription wasn't made; it goes on next hour");
     }
 }
 
-async fn try_start_free(state: &AppState, account: i64) -> Result<(), String> {
+async fn try_make_free(state: &AppState, account: i64) -> Result<(), String> {
     let failed = |e: DbError| e.to_string();
     let Some(service) = &state.billing else {
         return Ok(());
@@ -747,6 +753,9 @@ async fn try_start_free(state: &AppState, account: i64) -> Result<(), String> {
     let Some(account) = state.db.account_by_id(account).await.map_err(failed)? else {
         return Ok(());
     };
+    if !account.email_verified {
+        return Ok(());
+    }
     let agreed_at = text::iso_time(free.agreed_ms);
     let with = [
         ("discounts[0][promotion_code]", free.promotion.as_str()),

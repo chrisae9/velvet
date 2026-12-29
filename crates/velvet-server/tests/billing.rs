@@ -1834,6 +1834,22 @@ async fn a_free_sign_up_stripe_missed_is_made_up_for() {
 }
 
 #[tokio::test]
+async fn a_free_sign_up_with_a_taken_address_gives_nothing() {
+    let b = billed_as(SignupMode::Closed, |_| {}).await;
+    let (account, token) = b.free_signup().await;
+    b.confirm(&account).await;
+    b.set(vec![]);
+    b.made();
+    let free = json!({ "code": "FRIENDS", "consent": "I agree." });
+    let body = json!({ "email": account.email, "password": PASSWORD, "device_name": "phone", "free": free });
+    let (status, _) = call(&b.server, "POST", "signup", None, body).await;
+    assert_eq!(status, 201);
+    b.server.service.sweep().await;
+    assert!(b.made().is_empty());
+    assert_eq!(b.me(&token).await["free"], true);
+}
+
+#[tokio::test]
 async fn a_free_sign_up_says_what_checkout_asks() {
     let b = billed_as(SignupMode::Closed, |c| {
         c.countries = Some(vec!["US".into()])

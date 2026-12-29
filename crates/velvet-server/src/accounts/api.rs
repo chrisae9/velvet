@@ -602,9 +602,6 @@ async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
         state.db.add_free_signup(account.id, free).await?;
     }
     send_verify_mail(&state, &account).await?;
-    if !state.confirmation_on() {
-        billing::start_free(&state, account.id).await;
-    }
     device_session(&state, &account, &device_name, StatusCode::CREATED).await
 }
 
