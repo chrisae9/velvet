@@ -1,6 +1,7 @@
 "use client";
 import { Box, Button, Container, Stack, Typography } from "@mui/material";
 import Android from "@mui/icons-material/Android";
+import CheckBox from "@mui/icons-material/CheckBox";
 import Dns from "@mui/icons-material/DnsOutlined";
 import webLight from "@docs/images/web-board_light.png";
 import webDark from "@docs/images/web-board_dark.png";
@@ -27,13 +28,22 @@ export function Hero() {
   return (
     <Box component="section" sx={{ position: "relative", overflow: "hidden", pt: { xs: 7, md: 11 }, pb: { xs: 6, md: 10 } }}>
       <Container maxWidth="lg" sx={{ textAlign: "center" }}>
-        <Typography component="h1" sx={{ fontSize: { xs: 40, sm: 60, md: 76 }, fontWeight: 500, lineHeight: 1.05, letterSpacing: "-0.02em" }}>
-          Your tasks.{" "}
-          <Box component="span" sx={{ color: "primary.main", whiteSpace: "nowrap" }}>
-            Your server.
+        <Typography component="h1" sx={{ fontSize: { xs: 48, sm: 64, md: 76 }, fontWeight: 500, lineHeight: 1.05, letterSpacing: "-0.02em" }}>
+          {/* A to-do list with everything ticked. */}
+          <Box component="span" sx={{ display: "table", mx: "auto", mb: { xs: 2, md: 2.5 }, textAlign: "left", fontSize: { xs: 30, sm: 36, md: 42 }, lineHeight: 1.3, letterSpacing: "-0.01em" }}>
+            {["Simple", "Secure", "Private"].map((word) => (
+              <Box key={word} component="span" sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                <CheckBox aria-hidden sx={{ fontSize: "1em", color: "primary.main" }} />
+                {word}{" "}
+              </Box>
+            ))}
           </Box>
+          Pick three.
         </Typography>
-        <Typography component="p" sx={{ mt: 3, mx: "auto", maxWidth: 640, fontSize: { xs: 18, md: 21 }, color: "text.secondary", lineHeight: 1.5 }}>
+        <Typography component="p" sx={{ mt: 2, fontSize: { xs: 21, md: 28 }, lineHeight: 1.3 }}>
+          The last to-do app you&apos;ll ever need.
+        </Typography>
+        <Typography component="p" sx={{ mt: 2, mx: "auto", maxWidth: 640, fontSize: { xs: 16, md: 18 }, color: "text.secondary", lineHeight: 1.5 }}>
           A simple to-do app for your phone and browser that works with Taskwarrior. End-to-end encrypted sync. Self-hosted in minutes. Open source.
         </Typography>
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 4.5, justifyContent: "center", alignItems: "center" }}>
