@@ -1827,25 +1827,26 @@ async fn billing_starts_only_when_nobody_would_stop_syncing() {
         }
         VelvetServer::new(cfg).unwrap()
     };
-    assert!(server(false, false).check_billing_start().is_ok());
+    let refused = |on, anyway| server(on, anyway).check_billing_start().unwrap();
+    assert_eq!(refused(false, false), None);
     let db =
         velvet_server::accounts::db::Db::open(&dir.path().join("velvet-server.sqlite3")).unwrap();
     db.create_account("ana@example.com", "x", Uuid::new_v4(), now_ms())
         .await
         .unwrap();
     for _ in 0..2 {
-        let err = server(true, false).check_billing_start().unwrap_err();
+        let why = refused(true, false).unwrap();
         assert!(
-            err.contains("stop syncing: 1.") && err.contains("admin comp"),
-            "{err}"
+            why.contains("stop syncing: 1.") && why.contains("admin comp"),
+            "{why}"
         );
     }
-    assert!(server(true, true).check_billing_start().is_ok());
+    assert_eq!(refused(true, true), None);
     // On from here: new accounts without a subscription are normal.
-    assert!(server(true, false).check_billing_start().is_ok());
+    assert_eq!(refused(true, false), None);
     // Off and on again asks again.
-    assert!(server(false, false).check_billing_start().is_ok());
-    assert!(server(true, false).check_billing_start().is_err());
+    assert_eq!(refused(false, false), None);
+    assert!(refused(true, false).is_some());
 }
 
 #[tokio::test]
@@ -1931,16 +1932,16 @@ async fn after_billing_was_off_a_deletion_needs_a_new_email() {
         TestServer::start_built(l.b.dir.path(), tweak, build).await
     };
     let off = start(false, false).await;
-    off.service.check_billing_start().unwrap();
+    assert_eq!(off.service.check_billing_start().unwrap(), None);
     l.b.clock.advance(DAY * 100);
     let up = add_version(&off.s(&l.token), l.account.client_id, l.last).await;
     assert_eq!(up.status(), 200);
 
     // It would stop syncing, so the switch is refused.
     let refused = start(true, false).await.service.check_billing_start();
-    assert!(refused.unwrap_err().contains("stop syncing: 1."));
+    assert!(refused.unwrap().unwrap().contains("stop syncing: 1."));
     let on = start(true, true).await;
-    on.service.check_billing_start().unwrap();
+    assert_eq!(on.service.check_billing_start().unwrap(), None);
     let before = l.subjects().len();
     on.service.sweep().await;
     assert!(l.kept());
