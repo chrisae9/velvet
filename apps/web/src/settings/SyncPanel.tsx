@@ -7,7 +7,7 @@ import { AccountDialog, removeDataMessage, ResendEmail } from "../account/Accoun
 import { CancelRotation } from "../account/KeyPanel";
 import { syncNeedsAction, syncText, useNow } from "../app/SyncStatus";
 import { openBilling } from "../app/hashRoute";
-import { ACTION } from "../billing/text";
+import { ACTION, COMING_SOON } from "../billing/text";
 import { ownSyncUrl } from "../lib/server";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { passwordErrorText } from "../account/PasswordPrompt";
@@ -309,6 +309,7 @@ export function SyncPanel({ onSigningIn }: { onSigningIn?(open: boolean): void }
               Create account
             </Button>
           )}
+          {info !== "failed" && info.signup === "closed" && info.billing && <Alert severity="info">{COMING_SOON}</Alert>}
           <Button variant="outlined" onClick={() => setStep("signin")}>
             Sign in
           </Button>

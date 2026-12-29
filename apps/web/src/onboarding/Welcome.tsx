@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Paper, Typography } from "@mui/material";
 import { SignInFlow, type SignInStart } from "../account/SignInFlow";
+import { COMING_SOON } from "../billing/text";
 import type { ServerInfo } from "../engine/rpc";
 import { ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
@@ -100,7 +101,7 @@ export function Welcome({ onPaired, onSigningIn }: { onPaired(): void; onSigning
               </Button>
               {info?.signup === "closed" && (
                 <Typography variant="body2" color="text.secondary" sx={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  This server isn't taking new accounts.
+                  {info.billing ? COMING_SOON : "This server isn't taking new accounts."}
                 </Typography>
               )}
             </Box>

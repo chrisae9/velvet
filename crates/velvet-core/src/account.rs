@@ -125,6 +125,9 @@ pub struct ServerInfo {
     /// The server's VAPID public key, base64url (`None` from an older server).
     #[serde(default)]
     pub vapid_public_key: Option<String>,
+    /// Whether it sells sync.
+    #[serde(default)]
+    pub billing: bool,
 }
 
 /// A new device session (`signup`, `login`, `pair/wait`).
@@ -1389,12 +1392,13 @@ mod tests {
             version: "1".into(),
             push: true,
             vapid_public_key: Some("K".into()),
+            billing: false,
         };
         assert_eq!(
             serde_json::to_value(&info).unwrap(),
             json!({
                 "signup": "open", "smtp": false, "email_confirmation": true, "version": "1",
-                "push": true, "vapid_public_key": "K",
+                "push": true, "vapid_public_key": "K", "billing": false,
             })
         );
 

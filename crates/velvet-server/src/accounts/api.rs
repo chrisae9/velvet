@@ -537,6 +537,7 @@ async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
 struct SignupBody {
     email: String,
     password: String,
+    /// An invite, or with `SIGNUP=closed` the code of a free link.
     #[serde(default)]
     invite: Option<String>,
     device_name: String,
@@ -544,23 +545,32 @@ struct SignupBody {
 
 async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let mode = state.cfg.signup;
-    if mode == SignupMode::Closed {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "signup_closed"));
+    let closed = || ApiError::new(StatusCode::FORBIDDEN, "signup_closed");
+    if mode == SignupMode::Closed && state.billing.is_none() {
+        return Err(closed());
     }
     let (parts, body) = req.into_parts();
     let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
     let per_hour = state.cfg.limits.rate_signup_per_hour;
     limit(&state, &format!("signup:{ip}"), per_hour, HOUR)?;
     let body: SignupBody = read_json(body).await?;
+    let code = body.invite.as_deref().filter(|c| !c.is_empty());
+    if mode == SignupMode::Closed && code.is_none() {
+        return Err(closed());
+    }
     normalize_new_email(&body.email)
         .map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
     password_rules(&state, &body.password)?;
     let device_name = check_name(&body.device_name)?;
+    // Closed: only the code of a free link lets someone in.
+    if mode == SignupMode::Closed {
+        billing::check_free_code(&state, code.unwrap_or_default()).await?;
+    }
     // In invite mode the invite is used up in the same transaction as the
     // account (or the decoy), so a refused signup (`409 email_taken`) leaves
     // it unused. A missing or used one is refused before the address is
     // looked at, so nobody without a valid invite can probe addresses.
-    let invite = match (mode, body.invite.as_deref().filter(|c| !c.is_empty())) {
+    let invite = match (mode, code) {
         (SignupMode::Invite, None) => {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "invite_invalid"));
         }

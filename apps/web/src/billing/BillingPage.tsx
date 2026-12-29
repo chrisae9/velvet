@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControl, FormControlLabel, InputLabel, Link, MenuItem, Radio, RadioGroup, Select, TextField, Typography } from "@mui/material";
 import { ResendEmail } from "../account/AccountDialog";
 import { passwordErrorText } from "../account/PasswordPrompt";
@@ -6,12 +6,13 @@ import { CodeForm, needsCode } from "../account/CodeForm";
 import { ForgotPassword } from "../account/ForgotPassword";
 import { SignInFlow } from "../account/SignInFlow";
 import type { Plan } from "../core/generated/Plan";
-import { type BillingSession, type DeviceMode, EngineError, type Me, type Second } from "../engine/rpc";
+import { type BillingSession, type DeviceMode, EngineError, type Me, type Second, type ServerInfo } from "../engine/rpc";
 import { openBilling } from "../app/hashRoute";
+import { ownSyncUrl } from "../lib/server";
 import { OnboardingCard } from "../onboarding/Welcome";
 import { useEngine } from "../state/EngineProvider";
 import { type Subscriber, SubscriptionStatus, usePlan, useStripePage } from "./Subscription";
-import { CANCEL, ELSEWHERE, ENCRYPTED, FREE, HEADING, type Interval, NOT_THERE, NO_SALES, NO_STRIPE, WHERE, WITHDRAW, choiceText, consentText, countryName, isRunning, offerText } from "./text";
+import { CANCEL, COMING_SOON, ELSEWHERE, ENCRYPTED, FREE, HEADING, type Interval, NOT_THERE, NO_SALES, NO_STRIPE, SELF_HOST, WHERE, WITHDRAW, choiceText, consentText, countryName, isRunning, offerText } from "./text";
 
 /** How often, and how many times, the account is read again after Stripe's page: Stripe tells the server a moment later. */
 const RECHECK_MS = 2000;
@@ -19,7 +20,17 @@ const RECHECKS = 15;
 
 const codeOf = (e: unknown) => (e instanceof EngineError ? e.code : undefined);
 
-function errorText(e: unknown): string {
+const NotThere = () => (
+  <>
+    {NOT_THERE}
+    <Link href={SELF_HOST} target="_blank" rel="noopener">
+      self-host Velvet
+    </Link>
+    .
+  </>
+);
+
+function errorText(e: unknown): ReactNode {
   switch (codeOf(e)) {
     case "billing_unavailable":
       return NO_STRIPE;
@@ -28,7 +39,7 @@ function errorText(e: unknown): string {
     case "already_subscribed":
       return "You already have a subscription.";
     case "country_unavailable":
-      return NOT_THERE;
+      return <NotThere />;
     case "not_found":
       return NO_SALES;
     default:
@@ -242,7 +253,24 @@ function SignIn({
   const [error, setError] = useState<unknown>(null);
   // The password was right; the account asks for a code too.
   const [second, setSecond] = useState(false);
-  if (creating) return <SignInFlow start="create" onDone={onCreated} onBack={() => setCreating(false)} />;
+  // Whether the server takes new people without a free link; null until it has answered.
+  const [open, setOpen] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!engine) return;
+    let stale = false;
+    engine.call<ServerInfo>({ op: "serverInfo", server: ownSyncUrl(location.origin) }).then(
+      (i) => {
+        if (!stale) setOpen(i.signup !== "closed");
+      },
+      () => {
+        if (!stale) setOpen(true); // making the account says what is wrong
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [engine]);
+  if (creating) return <SignInFlow start="create" freeCode={code} onDone={onCreated} onBack={() => setCreating(false)} />;
   const submit = async (second: Second = {}) => {
     if (!engine) return;
     setBusy(true);
@@ -283,6 +311,7 @@ function SignIn({
       sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
     >
       {code !== null && <Typography>{FREE}</Typography>}
+      {code === null && open === false && canCreate && <Alert severity="info">{COMING_SOON}</Alert>}
       <Typography component="h2" variant="subtitle1">
         {back ? "Sign in to see your subscription" : "Sign in to continue"}
       </Typography>
@@ -294,7 +323,7 @@ function SignIn({
         <Button onClick={onLeave} disabled={busy}>
           Cancel
         </Button>
-        {canCreate && (
+        {canCreate && (code !== null || open === true) && (
           <Button onClick={() => setCreating(true)} disabled={busy}>
             Create account
           </Button>
@@ -386,7 +415,11 @@ function PlanForm({ of, plan, code, onStale, onLeave }: { of: Subscriber; plan: 
           </Select>
         </FormControl>
       )}
-      {!sold && country !== "" && <Alert severity="info">{NOT_THERE}</Alert>}
+      {!sold && country !== "" && (
+        <Alert severity="info">
+          <NotThere />
+        </Alert>
+      )}
       {sold && (
         <>
           {kind !== "free" && (

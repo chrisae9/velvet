@@ -62,10 +62,18 @@ const subscribe = (email: string, status: string, days: number, ends = 0) =>
 
 const sessions = (email: string) => accounts<{ n: number }>("SELECT COUNT(*) AS n FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE a.email = ?", email)[0]!.n;
 
-/** `page` on the server, with Stripe's part stood in for; the bodies sent for its pages. */
-async function open(page: Page): Promise<{ checkout: unknown[]; portal: unknown[] }> {
+/**
+ * `page` on the server, with Stripe's part stood in for; the bodies sent for its pages. `closed`: the server says it
+ * takes no new people. (It does: checking a free link's code needs Stripe. The server's tests cover that.)
+ */
+async function open(page: Page, closed = false): Promise<{ checkout: unknown[]; portal: unknown[] }> {
   const sent = { checkout: [] as unknown[], portal: [] as unknown[] };
   await routeSync(page, server.url);
+  if (closed)
+    await page.route("**/account/api/info", async (r) => {
+      const response = await r.fetch({ url: `${server.url}/account/api/info` });
+      await r.fulfill({ response, json: { ...((await response.json()) as object), signup: "closed" } });
+    });
   await page.route("**/account/api/billing/plan", (r) => r.fulfill({ json: PLAN }));
   for (const which of ["checkout", "portal"] as const)
     await page.route(`**/account/api/billing/${which}`, (r) => {
@@ -116,7 +124,8 @@ test("from Settings to Stripe's page: the terms, the country, and the agreement"
   const pay = button(page, "Continue to payment");
   await expect(pay).toBeDisabled();
   await liveIn(page, "Somewhere else");
-  await expect(page.getByText("Sync isn't available in your country yet.")).toBeVisible();
+  await expect(page.getByText("Unfortunately, Velvet Tasks Sync isn't available in your country yet.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "self-host Velvet" })).toHaveAttribute("href", /docs\/self-hosting\.md$/);
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await expect(pay).toBeDisabled();
   await liveIn(page, "United States");
@@ -355,6 +364,35 @@ test("a new person makes an account from a free link and goes on once the addres
   await button(page, "Continue").click();
   await page.waitForURL(STRIPE);
   expect(sent.checkout).toEqual([expect.objectContaining({ code: "FRIENDS-26" })]);
+});
+
+test("before the launch, a free link still makes an account", async ({ freshPage: page }) => {
+  await open(page, true);
+  await go(page, "#/free/FRIENDS-26");
+  await button(page, "Create account").click();
+  await page.getByRole("textbox", { name: "Email" }).fill(`t-${randomUUID()}@example.test`);
+  await page.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await expect(page.getByLabel("Invite code")).toHaveCount(0);
+  const request = page.waitForRequest("**/account/api/signup");
+  await button(page, "Create account").click();
+  expect((await request).postDataJSON()).toMatchObject({ invite: "FRIENDS-26" });
+  await page.getByRole("button", { name: /saved|continue/i }).last().waitFor();
+});
+
+test("before the launch, everyone else reads that it is coming soon", async ({ freshPage: page }) => {
+  const soon = page.getByText("Velvet Tasks Sync is coming soon.");
+  await open(page, true);
+  await expect(soon).toBeVisible();
+  await expect(button(page, "Create account")).toHaveCount(0);
+  await go(page, "#/billing");
+  await expect(page.getByRole("heading", { name: "Sign in to continue" })).toBeVisible();
+  await expect(soon).toBeVisible();
+  await expect(button(page, "Create account")).toHaveCount(0);
+  await button(page, "Cancel").click();
+  await button(page, "Use on this device only").click();
+  await button(page, "Settings").click();
+  await button(page, "Turn on sync").click();
+  await expect(soon).toBeVisible();
 });
 
 test("a free link asks for no card", async ({ freshPage: page }) => {
