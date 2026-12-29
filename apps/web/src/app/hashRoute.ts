@@ -3,11 +3,14 @@ import { useSyncExternalStore } from "react";
 /**
  * The pages the server's emailed links open: `#/verify?token=…`, `#/reset?token=…`, `#/signup[?invite=…]`, `#/billing`.
  * Stripe's pages come back to `#/billing/done` or `#/billing/cancelled`; `#/free/<code>` is a link to a free account.
+ * `#/cancel` and `#/withdraw` work without signing in; Stripe's page to cancel comes back to `#/cancel/done`.
  */
 export type HashRoute =
   | { page: "verify" | "reset"; token: string }
   | { page: "signup"; invite: string | null }
-  | { page: "billing"; back: boolean; code: string | null };
+  | { page: "billing"; back: boolean; code: string | null }
+  | { page: "cancel"; token: string | null; done: boolean }
+  | { page: "withdraw" };
 
 /** Opens the billing page. */
 export const openBilling = () => {
@@ -31,6 +34,12 @@ export function parseHashRoute(hash: string): HashRoute | null {
       return { page: "billing", back: false, code: null };
     case "billing/done":
       return { page: "billing", back: true, code: null };
+    case "cancel":
+      return { page: "cancel", token: params.get("token") || null, done: false };
+    case "cancel/done":
+      return { page: "cancel", token: null, done: true };
+    case "withdraw":
+      return { page: "withdraw" };
     case "verify":
     case "reset": {
       const token = params.get("token");

@@ -703,6 +703,14 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           return "order" in req ? VelvetWasm.billingCheckout(server, token, J(req.order)) : VelvetWasm.billingPortal(server, token, req.manage ?? undefined);
         });
       }
+      case "billingCancelRequest":
+        await VelvetWasm.billingCancelRequest(ownSyncUrl(self.location.origin), req.email.trim());
+        return null;
+      case "billingCancel":
+        return VelvetWasm.billingCancel(ownSyncUrl(self.location.origin), req.token);
+      case "billingWithdraw":
+        await VelvetWasm.billingWithdraw(ownSyncUrl(self.location.origin), req.name.trim(), req.email.trim());
+        return null;
       case "sessions":
         return withSession(async (x) => JSON.parse(await VelvetWasm.sessions(x.server, x.token)) as unknown);
       case "revokeSession": {
@@ -732,7 +740,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         if (syncState.status === "email_unconfirmed") syncNow();
         return null;
       case "resetRequest":
-        await VelvetWasm.resetRequest(VelvetWasm.normalizeServer(req.server), req.email);
+        await VelvetWasm.resetRequest(req.server === null ? ownSyncUrl(self.location.origin) : VelvetWasm.normalizeServer(req.server), req.email);
         return null;
       case "resetConfirm":
         await VelvetWasm.resetConfirm(ownSyncUrl(self.location.origin), req.token, req.password);

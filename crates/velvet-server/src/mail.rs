@@ -100,6 +100,11 @@ pub fn reset_link(web_url: &str, token: &str) -> String {
     format!("{web_url}/#/reset?token={token}")
 }
 
+/// `{web_url}/#/cancel?token=<token>`.
+pub fn cancel_link(web_url: &str, token: &str) -> String {
+    format!("{web_url}/#/cancel?token={token}")
+}
+
 /// `{web_url}/#/signup?invite=<code>`.
 pub fn invite_link(web_url: &str, code: &str) -> String {
     format!("{web_url}/#/signup?invite={code}")
@@ -122,6 +127,15 @@ pub fn reset_mail(web_url: &str, token: &str) -> (&'static str, String) {
     (
         "Reset your Velvet password",
         format!("Open this link to set a new Velvet password:\n\n{link}\n\n{IGNORE}\n"),
+    )
+}
+
+/// Subject and body of a mail with the link to cancel the subscription.
+pub fn cancel_mail(web_url: &str, token: &str) -> (&'static str, String) {
+    let link = cancel_link(web_url, token);
+    (
+        "Cancel your Velvet subscription",
+        format!("Open this link to cancel your Velvet subscription:\n\n{link}\n\n{IGNORE}\n"),
     )
 }
 

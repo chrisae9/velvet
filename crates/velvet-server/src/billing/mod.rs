@@ -29,14 +29,17 @@ use crate::AppState;
 use crate::accounts::api::{
     ApiError, ApiResult, client_ip, device_caller, limit, read_json, read_json_or_default,
 };
-use crate::accounts::db::{Account, Billing, DbError};
+use crate::accounts::db::{Account, Billing, DbError, EmailPurpose};
+use crate::accounts::secret::normalize_new_email;
 use crate::config::StripeConfig;
 use crate::gate::json_response;
 use crate::locks::ClientLocks;
+use crate::mail;
 pub(crate) use lapse::Stage;
 use stripe::{Client, StripeError};
 
 const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 /// Most bytes in a webhook's body.
@@ -477,6 +480,7 @@ pub(crate) async fn plan(State(state): State<Arc<AppState>>, req: Request) -> Ap
     plan["countries"] = json!(cfg.countries);
     plan["terms"] = json!(cfg.terms_url);
     plan["refund_policy"] = json!(cfg.refund_policy_url);
+    plan["support"] = json!(cfg.support_email);
     Ok(json_response(StatusCode::OK, plan))
 }
 
@@ -864,12 +868,23 @@ pub(crate) async fn portal(
     let service = service(&state)?;
     let account = begin(&state, &headers).await?;
     let PortalBody { open } = read_json_or_default(body).await?;
-    let (_guard, account) = lock_or_refuse(&state, service, &account).await?;
+    let back = format!("{}/#/billing/done", state.cfg.web_url);
+    open_portal(&state, service, &account, open, &back).await
+}
+
+/// Stripe's portal for `account`, at `open`; it leads to `back` in the end.
+async fn open_portal(
+    state: &AppState,
+    service: &Service,
+    account: &Account,
+    open: Option<Open>,
+    back: &str,
+) -> ApiResult {
+    let (_guard, account) = lock_or_refuse(state, service, account).await?;
     let Some(customer) = &account.billing.customer else {
         return Err(ApiError::new(StatusCode::CONFLICT, "no_subscription"));
     };
-    let back = format!("{}/#/billing/done", state.cfg.web_url);
-    let plain = vec![("customer", customer.as_str()), ("return_url", &back)];
+    let plain = vec![("customer", customer.as_str()), ("return_url", back)];
     let mut form = plain.clone();
     let b = &account.billing;
     let running = b.status.as_deref().is_some_and(is_running) && !b.ends;
@@ -892,6 +907,119 @@ pub(crate) async fn portal(
         made => made,
     };
     page(&made.map_err(Failed::from)?)
+}
+
+/// The caller's address, at most 10 times an hour for `what`: these answer
+/// anyone, and send email.
+fn limit_stranger(state: &AppState, req: &Request, what: &str) -> Result<(), ApiError> {
+    let ip = client_ip(state.cfg.trust_forwarded, req.headers(), req.extensions());
+    limit(state, &format!("{what}:{ip}"), 10, HOUR)
+}
+
+#[derive(Deserialize)]
+struct CancelRequestBody {
+    email: String,
+}
+
+/// `POST billing/cancel/request {email}`, for anyone: emails the account's
+/// address a link to cancel. `202` whether or not there is such an account.
+pub(crate) async fn cancel_request(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    service(&state)?;
+    limit_stranger(&state, &req, "cancel-ip")?;
+    let CancelRequestBody { email } = read_json(req.into_body()).await?;
+    let accepted = Ok(StatusCode::ACCEPTED.into_response());
+    let Some(account) = state.db.account_by_email(&email).await? else {
+        return accepted;
+    };
+    let key = format!("cancel:{}", account.id);
+    let per_hour = state.cfg.limits.rate_reset_per_hour;
+    if account.billing.customer.is_none() || !state.limiter.check(&key, per_hour, HOUR) {
+        return accepted;
+    }
+    let now = state.now_ms();
+    let expires = now + state.cfg.limits.reset_link.as_millis() as i64;
+    let (_, token) = state
+        .db
+        .create_email_token(account.id, EmailPurpose::Cancel, expires, now)
+        .await?;
+    let (subject, body) = mail::cancel_mail(&state.cfg.web_url, &token);
+    state.send_mail(account.email, subject, body);
+    accepted
+}
+
+#[derive(Deserialize)]
+struct CancelBody {
+    token: String,
+}
+
+/// `POST billing/cancel {token}` -> `{url}`, with the token of an emailed link:
+/// Stripe's page to cancel. The link works until it expires, since the page may
+/// have to be opened again.
+pub(crate) async fn cancel(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let service = service(&state)?;
+    let ip = client_ip(state.cfg.trust_forwarded, req.headers(), req.extensions());
+    limit(&state, &format!("cancel-open:{ip}"), 10, MINUTE)?;
+    let CancelBody { token } = read_json(req.into_body()).await?;
+    let invalid = || ApiError::new(StatusCode::BAD_REQUEST, "token_invalid");
+    let id = state
+        .db
+        .email_token_account(&token, EmailPurpose::Cancel, state.now_ms())
+        .await?
+        .ok_or_else(invalid)?;
+    let account = state.db.account_by_id(id).await?.ok_or_else(invalid)?;
+    let back = format!("{}/#/cancel/done", state.cfg.web_url);
+    open_portal(&state, service, &account, Some(Open::Cancel), &back).await
+}
+
+/// The most withdrawals an hour, from everyone together.
+const MAX_WITHDRAWALS: u32 = 60;
+
+#[derive(Deserialize)]
+struct WithdrawBody {
+    name: String,
+    email: String,
+}
+
+/// `POST billing/withdraw {name, email}`, for anyone: a withdrawal from the
+/// contract, which counts from now. Support gets it, and `email` a receipt.
+/// Nothing is cancelled or refunded here, since nobody proved who they are, and
+/// the answer never says whether there is such an account.
+pub(crate) async fn withdraw(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let service = service(&state)?;
+    limit_stranger(&state, &req, "withdraw-ip")?;
+    let WithdrawBody { name, email } = read_json(req.into_body()).await?;
+    let email =
+        normalize_new_email(&email).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
+    let name = text::plain_name(&name);
+    if !name.chars().any(char::is_alphabetic) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request"));
+    }
+    limit(&state, &format!("withdraw:{email}"), 3, HOUR)?;
+    // Support's inbox, and the mail other people wait for.
+    limit(&state, "withdraw", MAX_WITHDRAWALS, HOUR)?;
+    let withdrawal = text::Withdrawal {
+        name: &name,
+        email: &email,
+        at_ms: state.now_ms(),
+    };
+    // Only once support has it does the person hear that it arrived.
+    let (subject, body) = text::withdrawal_notice(&withdrawal);
+    let sent = match &state.mailer {
+        Some(mailer) => mailer
+            .send(&service.cfg.support_email, subject, &body)
+            .await
+            .is_ok(),
+        None => false,
+    };
+    if !sent {
+        warn!(
+            "billing: a withdrawal couldn't be sent to support; the person was told to try again"
+        );
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "mail_failed"));
+    }
+    let (subject, body) = text::withdrawal_receipt(&service.cfg, &withdrawal);
+    state.send_mail(email, subject, body);
+    Ok(StatusCode::ACCEPTED.into_response())
 }
 
 /// The Stripe customer an event is about.

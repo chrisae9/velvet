@@ -118,7 +118,8 @@ const SCHEMA: &str = "
     CREATE TABLE server_keys (name TEXT PRIMARY KEY, value BLOB NOT NULL);
 ";
 
-/// Version 6: what an account has paid for, as Stripe last said ([`Billing`]).
+/// Version 6: what an account has paid for, as Stripe last said ([`Billing`]),
+/// and links to cancel.
 const BILLING_SCHEMA: &str = "
     ALTER TABLE accounts ADD COLUMN stripe_customer TEXT;
     ALTER TABLE accounts ADD COLUMN stripe_subscription TEXT;
@@ -145,6 +146,19 @@ const BILLING_SCHEMA: &str = "
         UNIQUE (account_id, kind, for_ms)
     );
     CREATE UNIQUE INDEX accounts_stripe_customer ON accounts (stripe_customer);
+    -- The same table, also for links to cancel a subscription.
+    CREATE TABLE new_email_tokens (
+        id         INTEGER PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        purpose    TEXT NOT NULL CHECK (purpose IN ('verify', 'reset', 'cancel')),
+        expires_ms INTEGER NOT NULL,
+        used_ms    INTEGER,
+        created_ms INTEGER NOT NULL
+    );
+    INSERT INTO new_email_tokens SELECT * FROM email_tokens;
+    DROP TABLE email_tokens;
+    ALTER TABLE new_email_tokens RENAME TO email_tokens;
 ";
 
 /// The key format every account is on (the only one since 0.5).
@@ -297,6 +311,8 @@ pub enum EmailPurpose {
     Verify,
     /// Sets a new password (also the operator's set-password link).
     Reset,
+    /// Opens Stripe's page to cancel the subscription.
+    Cancel,
 }
 
 impl EmailPurpose {
@@ -304,6 +320,7 @@ impl EmailPurpose {
         match self {
             EmailPurpose::Verify => "verify",
             EmailPurpose::Reset => "reset",
+            EmailPurpose::Cancel => "cancel",
         }
     }
 }
@@ -1290,17 +1307,22 @@ impl Db {
         .await
     }
 
-    /// The account a reset link belongs to, if the link is unused and hasn't
-    /// expired. Doesn't use it up.
-    pub async fn reset_token_account(&self, token: &str, now_ms: i64) -> Result<Option<i64>> {
+    /// The account an email link belongs to, if the link is for `purpose`, unused
+    /// and hasn't expired. Doesn't use it up.
+    pub async fn email_token_account(
+        &self,
+        token: &str,
+        purpose: EmailPurpose,
+        now_ms: i64,
+    ) -> Result<Option<i64>> {
         let hash = hash_token(token);
         self.run(move |conn| {
             Ok(conn
                 .query_row(
                     "SELECT account_id FROM email_tokens
-                     WHERE token_hash = ?1 AND purpose = 'reset' AND used_ms IS NULL
+                     WHERE token_hash = ?1 AND purpose = ?3 AND used_ms IS NULL
                          AND expires_ms > ?2",
-                    params![hash, now_ms],
+                    params![hash, now_ms, purpose.as_str()],
                     |r| r.get(0),
                 )
                 .optional()?)
@@ -2126,12 +2148,19 @@ mod tests {
         let (_, verify) = link(EmailPurpose::Verify).await.unwrap();
         let (_, reset) = link(EmailPurpose::Reset).await.unwrap();
         for (token, now) in [(&verify, NOW), (&reset, NOW + MIN)] {
-            assert_eq!(db.reset_token_account(token, now).await.unwrap(), None);
+            assert_eq!(
+                db.email_token_account(token, EmailPurpose::Reset, now)
+                    .await
+                    .unwrap(),
+                None
+            );
             assert!(!db.reset_password(token, "new", now).await.unwrap());
         }
         assert_eq!(db.sessions(a.id).await.unwrap().len(), 2);
         assert_eq!(
-            db.reset_token_account(&reset, NOW).await.unwrap(),
+            db.email_token_account(&reset, EmailPurpose::Reset, NOW)
+                .await
+                .unwrap(),
             Some(a.id)
         );
         assert!(db.reset_password(&reset, "new", NOW).await.unwrap());

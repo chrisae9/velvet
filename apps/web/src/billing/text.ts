@@ -18,6 +18,8 @@ export const TAX = "Plus tax, if any.";
 export const WHERE = "Where do you live?";
 export const ELSEWHERE = "Somewhere else";
 export const NOT_THERE = "Sync isn't available in your country yet.";
+export const NO_SALES = "This server doesn't sell subscriptions.";
+export const NO_STRIPE = "Couldn't reach Stripe. Try again in a moment.";
 
 export const priceText = (p: Price) => {
   const format = new Intl.NumberFormat("en-US", { style: "currency", currency: p.currency.toUpperCase() });
@@ -62,6 +64,32 @@ export function offerText(plan: Plan, interval: Interval, kind: "trial" | "paid"
 
 /** What the person agreed to, as they read it; the server keeps it with the subscription. */
 export const consentText = (o: Offer) => [o.terms, ...o.more, `${o.agree}terms and refund policy.`].join(" ");
+
+/** The pages that work without signing in. */
+export const CANCEL = {
+  title: "Cancel subscription",
+  link: "Cancel without signing in",
+  ask: "Enter your email and we'll send you a link to cancel.",
+  sent: "Check your email. If you have a subscription, the link is there.",
+  open: "You'll confirm on the next page.",
+  done: "If you cancelled, sync works until the end of the time you've paid for, or of your trial.",
+  invalid: "This link is invalid or has expired.",
+} as const;
+/** In law this is withdrawing from the contract. Before the EU opens, the title and the button have to say so: "Withdraw from contract", "Confirm withdrawal". */
+export const WITHDRAW = {
+  title: "Get a refund",
+  check: "Cancel my subscription and refund my payment.",
+  confirm: "Request refund",
+  sent: "Request sent. We've emailed you a copy.",
+  failed: "Couldn't send it. Try again in a moment.",
+  name: "Write your name in letters.",
+} as const;
+/** After the reason it couldn't be sent. */
+export const orEmail = (plan: Plan | null) => (plan === null ? "" : ` Or email it to ${plan.support}.`);
+export const withdrawText = (plan: Plan | null) =>
+  plan === null
+    ? "Changed your mind? Ask for a refund here. This also cancels your subscription."
+    : `Changed your mind? You can get a full refund within ${plan.refund_days} days of your first payment. This also cancels your subscription.`;
 
 /** The subscription in a sentence, and what can be done about it. */
 export type Status = { text: string; bad?: boolean; action: "cancel" | "resume" | "card" | "renew" | "subscribe" | null };

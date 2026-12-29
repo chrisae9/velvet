@@ -83,10 +83,7 @@ pub(crate) fn deleted_mail(cfg: &StripeConfig, what: Deletion) -> (&'static str,
             date(until)
         ),
     };
-    let policy = match &cfg.refund_policy_url {
-        Some(url) => format!("Refund policy: {url}\n"),
-        None => String::new(),
-    };
+    let policy = policy_line(cfg);
     (
         "Your Velvet account is deleted",
         format!(
@@ -94,6 +91,85 @@ pub(crate) fn deleted_mail(cfg: &StripeConfig, what: Deletion) -> (&'static str,
              keep their tasks.\n\n{money}\n\n{policy}Questions: {support}\n"
         ),
     )
+}
+
+fn policy_line(cfg: &StripeConfig) -> String {
+    match &cfg.refund_policy_url {
+        Some(url) => format!("Refund policy: {url}\n"),
+        None => String::new(),
+    }
+}
+
+/// What someone sent with the refund page. In law it withdraws from the contract.
+pub(crate) struct Withdrawal<'a> {
+    /// From [`plain_name`].
+    pub(crate) name: &'a str,
+    pub(crate) email: &'a str,
+    pub(crate) at_ms: i64,
+}
+
+impl Withdrawal<'_> {
+    fn statement(&self) -> String {
+        format!(
+            "Cancel my Velvet Tasks Sync subscription and refund my payment.\n\nName: {}\nSent: {}\n",
+            self.name,
+            date_time(self.at_ms)
+        )
+    }
+}
+
+/// Subject and body of the receipt for a withdrawal. It leaves out the address
+/// it goes to: that was typed in too, and can look like a link.
+pub(crate) fn withdrawal_receipt(cfg: &StripeConfig, w: &Withdrawal<'_>) -> (&'static str, String) {
+    (
+        "Your Velvet refund request",
+        format!(
+            "We got your refund request. We'll reply to this address soon.\n\n{}\n{}If this \
+             wasn't you, or you have a question, email {}.\n",
+            w.statement(),
+            policy_line(cfg),
+            cfg.support_email
+        ),
+    )
+}
+
+/// Subject and body of the withdrawal as support gets it. The address isn't
+/// proven to be the sender's.
+pub(crate) fn withdrawal_notice(w: &Withdrawal<'_>) -> (&'static str, String) {
+    (
+        "Refund request for a Velvet subscription",
+        format!(
+            "{}Account: {}\n\nThe address was typed in and isn't confirmed. Reply to it and wait \
+             for an answer, then cancel and refund the subscription in Stripe. The request \
+             counts from the time above.\n",
+            w.statement(),
+            w.email
+        ),
+    )
+}
+
+/// `name` with only what names are made of: anyone can have the receipt sent to
+/// any address, so it must not carry a link or a message of theirs.
+pub(crate) fn plain_name(name: &str) -> String {
+    let mut plain = String::new();
+    for c in name.chars().take(MAX_NAME) {
+        match c {
+            // "example.com" would become a link.
+            '.' => plain.push_str(". "),
+            '\'' | '\u{2019}' | '-' => plain.push(c),
+            c if c.is_alphabetic() || is_mark(c) => plain.push(c),
+            _ => plain.push(' '),
+        }
+    }
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The longest name kept, in characters.
+const MAX_NAME: usize = 60;
+
+/// Accents, and signs of Indic scripts, that are characters of their own.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{900}'..='\u{dff}')
 }
 
 /// Shown in the apps while sync doesn't work fully.
@@ -190,6 +266,12 @@ pub(crate) fn iso_time(ms: i64) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
+/// `January 11, 2027, 09:30 UTC`.
+fn date_time(ms: i64) -> String {
+    let time = DateTime::<Utc>::from_timestamp_millis(ms).unwrap_or_default();
+    format!("{}, {} UTC", date(ms), time.format("%H:%M"))
+}
+
 /// `January 11, 2027`, in UTC.
 fn date(ms: i64) -> String {
     DateTime::<Utc>::from_timestamp_millis(ms)
@@ -256,6 +338,26 @@ mod tests {
             mail.contains("Refund policy: https://example.com/refunds\n"),
             "{mail}"
         );
+    }
+
+    #[test]
+    fn a_name_carries_no_link_or_number() {
+        for (typed, kept) in [
+            ("Zoë O'Neil-Smith", "Zoë O'Neil-Smith"),
+            ("J.R. Tolkien", "J. R. Tolkien"),
+            ("Jose\u{301}", "Jose\u{301}"),
+            ("李小龍", "李小龍"),
+            (
+                "Win at https://evil.com/x now",
+                "Win at https evil. com x now",
+            ),
+            ("a@b.com\r\nBcc: c", "a b. com Bcc c"),
+            ("<b>1</b>", "b b"),
+            (" . ", "."),
+        ] {
+            assert_eq!(plain_name(typed), kept);
+        }
+        assert_eq!(plain_name(&"a".repeat(500)).len(), MAX_NAME);
     }
 
     #[test]

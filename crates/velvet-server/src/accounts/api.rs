@@ -69,6 +69,9 @@ pub(crate) fn router(billing: bool) -> Router<Arc<AppState>> {
             .route("/billing/plan", get(billing::plan))
             .route("/billing/checkout", post(billing::checkout))
             .route("/billing/portal", post(billing::portal))
+            .route("/billing/cancel", post(billing::cancel))
+            .route("/billing/cancel/request", post(billing::cancel_request))
+            .route("/billing/withdraw", post(billing::withdraw))
     } else {
         Router::new()
     };
@@ -160,6 +163,7 @@ fn message(code: &str) -> &'static str {
         "code_invalid" => "This link can't be used any more.",
         "no_subscription" => "This account has no subscription.",
         "billing_unavailable" => "Billing can't be reached. Try again later.",
+        "mail_failed" => "The email couldn't be sent. Try again later.",
         "busy" => "The server is busy. Try again in a few seconds.",
         _ => "The server failed.",
     }
@@ -954,7 +958,7 @@ async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiRes
     // Before hashing, so an invalid link stays cheap.
     let account = state
         .db
-        .reset_token_account(&body.token, state.now_ms())
+        .email_token_account(&body.token, EmailPurpose::Reset, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
     let phc = hash(&state, body.new_password).await?;

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Box, Button, Typography } from "@mui/material";
+import { Alert, Box, Button, Link, Typography } from "@mui/material";
 import { openBilling } from "../app/hashRoute";
 import type { Order } from "../core/generated/Order";
 import type { Plan } from "../core/generated/Plan";
 import { type BillingSession, EngineError, type Me, type RequestBody, TERMS_CHANGED } from "../engine/rpc";
 import { passwordErrorText } from "../account/PasswordPrompt";
 import { useEngine } from "../state/EngineProvider";
-import { ACTION, statusText } from "./text";
+import { ACTION, WITHDRAW, statusText } from "./text";
 
 /** What the server sells; null until it answers, or if it can't. */
 export function usePlan(session: BillingSession | null): { plan: Plan | null; failed: unknown; retry(): void } {
@@ -108,6 +108,11 @@ export function SubscriptionStatus({ of, plan, onStale }: { of: Subscriber; plan
           </Button>
         )}
       </Box>
+      {of.me.billing.status !== "none" && !of.me.billing.free && (
+        <Link href="#/withdraw" variant="body2" sx={{ alignSelf: "flex-start" }}>
+          {WITHDRAW.title}
+        </Link>
+      )}
       {error !== null && <Alert severity="error">{passwordErrorText(error)}</Alert>}
     </Box>
   );
