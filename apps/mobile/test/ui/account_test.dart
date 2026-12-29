@@ -547,13 +547,9 @@ void main() {
     await _openAccount(tester);
     await _tapText(tester, 'Show a setup code');
 
-    final code =
-        'velvettasks://pair?server=$testServer&grant=fake-grant&key=$testKey';
+    const code = fakeSetupCode;
     expect(
-      find.text(
-        "Anyone with this code can sign in as you and read your tasks for the "
-        "next 10 minutes. Don't share it or screenshot it.",
-      ),
+      find.text('Scan this code on your new device, or paste it there.'),
       findsOneWidget,
     );
     final qr = tester.widget<QrImageView>(find.byType(QrImageView));
@@ -589,6 +585,61 @@ void main() {
     expect(find.byType(QrImageView), findsNothing);
   });
 
+  testWidgets('a new device is linked by choosing its number', (tester) async {
+    final engine = _engine();
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    final asks = LinkStateDto.asks(
+      deviceName: 'Chrome, Windows',
+      numbers: Uint8List.fromList([27, 64, 81]),
+    );
+    Future<void> ask() async {
+      await _tapText(tester, 'Show a setup code');
+      engine.answer('linkPoll', asks);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.text('Link this device?'), findsOneWidget);
+      expect(
+        find.text(
+          'Chrome, Windows wants to join your account. It will be able to see '
+          'and change all your tasks.',
+        ),
+        findsOneWidget,
+      );
+    }
+
+    await ask();
+    await _tapText(tester, '64');
+    expect(engine.callsTo('linkChoose').single.args['number'], 64);
+    expect(find.text('Linking…'), findsOneWidget);
+    final reads = engine.callsTo('sessions').length;
+    engine.answer('linkPoll', const LinkStateDto.linked());
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('Device linked.'), findsOneWidget);
+    expect(engine.callsTo('sessions').length, reads + 1);
+    expect(engine.callsTo('linkDeny'), isEmpty);
+
+    await ask();
+    engine.fail(
+      'linkChoose',
+      const VelvetException(
+        'account',
+        "That's not the number.",
+        code: 'wrong_number',
+      ),
+    );
+    await _tapText(tester, '27');
+    expect(find.text("That's not the number."), findsOneWidget);
+    expect(find.text('Show a setup code'), findsOneWidget);
+
+    await ask();
+    await _tapText(tester, "Don't link");
+    expect(engine.callsTo('linkDeny'), hasLength(1));
+    expect(find.text('Show a setup code'), findsOneWidget);
+  });
+
   testWidgets('a token is shown once with its settings', (tester) async {
     final clip = _Clipboards(tester);
     final engine = _engine();
@@ -607,14 +658,7 @@ void main() {
     );
     expect(sync.value, isTrue);
     expect(sync.onChanged, isNull);
-    await _tap(tester, find.widgetWithText(CheckboxListTile, 'pair'));
-    expect(
-      find.text(
-        'A token with pair can set up devices, which is as strong as a '
-        'device.',
-      ),
-      findsOneWidget,
-    );
+    await _tap(tester, find.widgetWithText(CheckboxListTile, 'account:read'));
     // An expiry date from the date picker: through that day, in this zone.
     await _tap(tester, find.widgetWithText(RadioListTile<String>, 'A date'));
     expect(find.byType(DatePickerDialog), findsOneWidget);
@@ -625,7 +669,7 @@ void main() {
 
     final call = engine.callsTo('createToken').single;
     expect(call.args['name'], 'agent');
-    expect(call.args['scopes'], ['sync', 'pair']);
+    expect(call.args['scopes'], ['sync', 'account:read']);
     expect(
       call.args['expiry'],
       TokenExpiryDto.through(date: '2026-12-15', tz: tz.local.name),

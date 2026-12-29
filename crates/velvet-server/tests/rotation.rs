@@ -294,17 +294,6 @@ async fn me_and_login_answer_the_accounts_uid() {
     )
     .await;
     assert_eq!(login.uuid("uid"), uid);
-    let grant = post(&s, "pair", Some(&token), json!({})).await;
-    assert_eq!(grant.status, 201, "{}", grant.body);
-    let redeemed = post(
-        &s,
-        "pair/redeem",
-        None,
-        json!({ "grant": grant.text("grant"), "device_name": "tablet" }),
-    )
-    .await;
-    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
-    assert_eq!(redeemed.uuid("uid"), uid);
 
     // A rotation changes the client id, not the uid.
     let pending = begin(&s, &token).await;

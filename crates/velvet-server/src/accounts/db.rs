@@ -1,5 +1,5 @@
 //! velvet-server's own database, `velvet-server.sqlite3`: accounts, sessions,
-//! invites, email tokens, pairing grants, pending rotations and push
+//! invites, email tokens, pairings, pending rotations and push
 //! registrations (`push_store`, on the same connection).
 //!
 //! Tokens are stored only as [`hash_token`] hashes. Revoking a session deletes
@@ -22,12 +22,12 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email, normalize_new_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// The oldest schema this build can bring up to date.
 const OLDEST_VERSION: i64 = 5;
 
-/// Schema version 5; [`BILLING_SCHEMA`] makes it 6, [`SECOND_STEP_SCHEMA`] 7, [`PASSKEY_SCHEMA`] 8. `accounts.uid` is a random UUID that stays the same across
+/// Schema version 5; [`BILLING_SCHEMA`] makes it 6, [`SECOND_STEP_SCHEMA`] 7, [`PASSKEY_SCHEMA`] 8, [`PAIRING_SCHEMA`] 9. `accounts.uid` is a random UUID that stays the same across
 /// key rotations (unlike `client_id`). A registration belongs to a session and
 /// goes with it. `pending_purges` lists client ids whose rows still have to be
 /// deleted. `server_keys` holds the server's VAPID signing key.
@@ -192,6 +192,26 @@ const PASSKEY_SCHEMA: &str = "
     );
 ";
 
+/// Schema version 9. `state` is `open`, `joined`, `approved`, `linked`,
+/// `denied` or `key_changed`. The scope `pair` is gone: a token can't link
+/// devices any more.
+const PAIRING_SCHEMA: &str = "
+    DROP TABLE pairing_grants;
+    CREATE TABLE pairings (
+        id_hash     TEXT PRIMARY KEY,
+        account_id  INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        session_id  INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        expires_ms  INTEGER NOT NULL,
+        state       TEXT NOT NULL,
+        hello       TEXT,
+        wait_hash   TEXT UNIQUE,
+        answer      TEXT,
+        device_name TEXT,
+        client_id   TEXT
+    );
+    UPDATE sessions SET scopes = TRIM(REPLACE(' ' || scopes || ' ', ' pair ', ' '));
+";
+
 /// The key format every account is on (the only one since 0.5).
 pub const KEY_FORMAT: u8 = 2;
 
@@ -282,7 +302,7 @@ pub enum SessionKind {
 }
 
 impl SessionKind {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             SessionKind::Device => "device",
             SessionKind::Token => "token",
@@ -366,17 +386,6 @@ pub struct EmailToken {
     pub created_ms: i64,
 }
 
-/// An unused pairing grant.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PairingGrant {
-    pub id: i64,
-    pub account_id: i64,
-    /// The session that created it; revoking that session deletes the grant.
-    pub session_id: i64,
-    pub expires_ms: i64,
-    pub created_ms: i64,
-}
-
 /// An account's pending key rotation. Only the session that began it may use
 /// the pending client id: match both `account_id` and `session_id`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -442,7 +451,7 @@ pub struct DeadRows {
     pub sessions: usize,
     pub invites: usize,
     pub email_tokens: usize,
-    pub grants: usize,
+    pub pairings: usize,
 }
 
 const SESSION: &str = "s.id, s.account_id, s.kind, s.name, s.scopes, s.expires_ms, \
@@ -511,6 +520,16 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
 fn is_unique_violation(e: &rusqlite::Error, column: &str) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, Some(msg))
         if f.code == ErrorCode::ConstraintViolation && msg.contains(column))
+}
+
+/// The account `id`, inside a transaction.
+pub(super) fn account_in(conn: &Connection, id: i64) -> rusqlite::Result<Option<Account>> {
+    conn.query_row(
+        &format!("SELECT {ACCOUNT} FROM accounts a WHERE a.id = ?1"),
+        [id],
+        |r| account_row(r, 0),
+    )
+    .optional()
 }
 
 /// Inserts the account row (`email` already normalized).
@@ -659,8 +678,11 @@ impl Db {
         if version < 7 {
             tx.execute_batch(SECOND_STEP_SCHEMA)?;
         }
-        if version < SCHEMA_VERSION {
+        if version < 8 {
             tx.execute_batch(PASSKEY_SCHEMA)?;
+        }
+        if version < SCHEMA_VERSION {
+            tx.execute_batch(PAIRING_SCHEMA)?;
             tx.execute(
                 "INSERT INTO schema_version (version) VALUES (?1)",
                 [SCHEMA_VERSION],
@@ -1126,7 +1148,7 @@ impl Db {
 
     /// Deletes what can no longer be used: `token` and `device` sessions that
     /// expired before `now_ms` (their registrations and grants go with them
-    /// by `ON DELETE CASCADE`), and invites, email tokens and pairing grants
+    /// by `ON DELETE CASCADE`), and invites, email tokens and pairings
     /// that expired, or were used more than `keep_used_ms` ago. Decoys are
     /// left to [`Db::delete_decoys`].
     pub async fn delete_dead_rows(&self, now_ms: i64, keep_used_ms: i64) -> Result<DeadRows> {
@@ -1147,7 +1169,7 @@ impl Db {
                 sessions,
                 invites: dead("invites")?,
                 email_tokens: dead("email_tokens")?,
-                grants: dead("pairing_grants")?,
+                pairings: conn.execute("DELETE FROM pairings WHERE expires_ms < ?1", [now_ms])?,
             })
         })
         .await
@@ -1367,63 +1389,6 @@ impl Db {
         .await
     }
 
-    pub async fn create_pairing_grant(
-        &self,
-        account_id: i64,
-        session_id: i64,
-        expires_ms: i64,
-        now_ms: i64,
-    ) -> Result<(PairingGrant, String)> {
-        let token = new_token();
-        let hash = hash_token(&token);
-        let grant = self
-            .run(move |conn| {
-                conn.execute(
-                    "INSERT INTO pairing_grants
-                         (grant_hash, account_id, session_id, expires_ms, created_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![hash, account_id, session_id, expires_ms, now_ms],
-                )?;
-                Ok(PairingGrant {
-                    id: conn.last_insert_rowid(),
-                    account_id,
-                    session_id,
-                    expires_ms,
-                    created_ms: now_ms,
-                })
-            })
-            .await?;
-        Ok((grant, token))
-    }
-
-    pub async fn take_pairing_grant(
-        &self,
-        grant: &str,
-        now_ms: i64,
-    ) -> Result<Option<PairingGrant>> {
-        let hash = hash_token(grant);
-        self.run(move |conn| {
-            Ok(conn
-                .query_row(
-                    "UPDATE pairing_grants SET used_ms = ?2
-                     WHERE grant_hash = ?1 AND used_ms IS NULL AND expires_ms > ?2
-                     RETURNING id, account_id, session_id, expires_ms, created_ms",
-                    params![hash, now_ms],
-                    |r| {
-                        Ok(PairingGrant {
-                            id: r.get(0)?,
-                            account_id: r.get(1)?,
-                            session_id: r.get(2)?,
-                            expires_ms: r.get(3)?,
-                            created_ms: r.get(4)?,
-                        })
-                    },
-                )
-                .optional()?)
-        })
-        .await
-    }
-
     // Rotations.
 
     /// The account's pending rotation.
@@ -1526,6 +1491,15 @@ impl Db {
                      started_ms = excluded.started_ms",
                 params![account_id, pending.to_string(), session_id, now_ms],
             )?;
+            // Their key is about to be the old one.
+            tx.execute(
+                &format!(
+                    "{} 'key_changed' WHERE account_id = ?1
+                         AND state IN ('open', 'joined', 'approved')",
+                    super::pairing::END
+                ),
+                [account_id],
+            )?;
             tx.commit()?;
             Ok(replaced)
         })
@@ -1536,7 +1510,7 @@ impl Db {
     /// one transaction: the account takes the pending client id, the
     /// rotation row goes, and every
     /// other session of the account is revoked (their push registrations and
-    /// pairing grants with them). Returns `(old, new)` client ids, `None` if
+    /// pairings with them). Returns `(old, new)` client ids, `None` if
     /// there is no such rotation or the rotating session was revoked
     /// meanwhile (revokes don't take `sync_writes`). The old id goes into
     /// `pending_purges` in the same transaction, so its purge can't be
@@ -1810,6 +1784,20 @@ mod tests {
             .unwrap()
     }
 
+    /// A pairing that expires at `NOW + MIN`.
+    async fn pairing(db: &Db, account: i64, session: i64) {
+        db.run(move |c| {
+            c.execute(
+                "INSERT INTO pairings (id_hash, account_id, session_id, expires_ms, state)
+                 VALUES ('x', ?1, ?2, ?3, 'open')",
+                params![account, session, NOW + MIN],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
     async fn device(db: &Db, account: i64) -> (Session, String) {
         db.create_session(
             account,
@@ -1947,10 +1935,7 @@ mod tests {
         db.create_email_token(a.id, EmailPurpose::Verify, NOW + MIN, NOW)
             .await
             .unwrap();
-        let (g, _) = db
-            .create_pairing_grant(a.id, live.id, NOW + MIN, NOW)
-            .await
-            .unwrap();
+        pairing(&db, a.id, live.id).await;
 
         let d = db.delete_dead_rows(now, week).await.unwrap();
         assert_eq!(
@@ -1959,7 +1944,7 @@ mod tests {
                 sessions: 1,
                 invites: 1,
                 email_tokens: 1,
-                grants: 1
+                pairings: 1
             }
         );
         let kept: Vec<i64> = db
@@ -1994,7 +1979,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, 2);
-        let _ = (unused, g);
+        let _ = unused;
         // Nothing more to delete.
         assert_eq!(
             db.delete_dead_rows(now, week).await.unwrap(),
@@ -2002,7 +1987,7 @@ mod tests {
                 sessions: 0,
                 invites: 0,
                 email_tokens: 0,
-                grants: 0
+                pairings: 0
             }
         );
     }
@@ -2215,7 +2200,6 @@ mod tests {
     async fn single_use_records_are_taken_once() {
         let db = Db::in_memory().unwrap();
         let a = account(&db, "ana@example.com", 1).await;
-        let (s, _) = device(&db, a.id).await;
 
         // An invite signs up one account, before it expires.
         let signup = |code: String, email: &'static str, n: u128, now_ms: i64| {
@@ -2275,22 +2259,6 @@ mod tests {
             db.take_email_token(&token, EmailPurpose::Verify, NOW + MIN)
                 .await
                 .unwrap(),
-            None
-        );
-
-        let (g, grant) = db
-            .create_pairing_grant(a.id, s.id, NOW + MIN, NOW)
-            .await
-            .unwrap();
-        assert_eq!((g.account_id, g.session_id), (a.id, s.id));
-        assert_eq!(db.take_pairing_grant(&grant, NOW).await.unwrap(), Some(g));
-        assert_eq!(db.take_pairing_grant(&grant, NOW).await.unwrap(), None);
-        let (_, grant) = db
-            .create_pairing_grant(a.id, s.id, NOW + MIN, NOW)
-            .await
-            .unwrap();
-        assert_eq!(
-            db.take_pairing_grant(&grant, NOW + MIN).await.unwrap(),
             None
         );
     }
@@ -2410,9 +2378,7 @@ mod tests {
         db.create_email_token(a.id, EmailPurpose::Verify, NOW + MIN, NOW)
             .await
             .unwrap();
-        db.create_pairing_grant(a.id, s.id, NOW + MIN, NOW)
-            .await
-            .unwrap();
+        pairing(&db, a.id, s.id).await;
         db.begin_rotation(a.id, client(10), s.id, NOW)
             .await
             .unwrap();
@@ -2429,7 +2395,7 @@ mod tests {
                 "sessions",
                 "invites",
                 "email_tokens",
-                "pairing_grants",
+                "pairings",
                 "rotations",
             ]
             .iter()

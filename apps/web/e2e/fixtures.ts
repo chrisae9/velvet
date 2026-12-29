@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { SignInStep } from "../src/engine/rpc";
+import type { LinkState } from "../src/core/generated/LinkState";
 import { appUrlOf, syncPortOf } from "./ports";
 
 const execFileAsync = promisify(execFile);
@@ -257,7 +258,7 @@ export async function routeSync(page: Page, target: string | (() => string)): Pr
   });
 }
 
-export type Cli = (args: string[]) => Promise<string>;
+export type Cli = (args: string[], onStderr?: (text: string) => void) => Promise<string>;
 
 type Fixtures = {
   /** A new browser context with one page, pointed at the app with the test hook on. */
@@ -309,12 +310,13 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   cli: async ({ syncServer }, use) => {
     void syncServer;
     const data = mkdtempSync(path.join(tmpdir(), "velvet-cli-"));
-    const run: Cli = async (args) => {
+    const run: Cli = async (args, onStderr) => {
       const child = execFileAsync(cliBin(), ["--data", data, ...args], {
         encoding: "utf8",
         // No inherited VELVET_* (a developer's real token, key or server) reaches the test CLI.
         env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith("VELVET_"))),
       });
+      if (onStderr) child.child.stderr?.on("data", onStderr);
       child.child.stdin?.end();
       const { stdout } = await child;
       return stdout;
@@ -326,13 +328,39 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 
 export { expect };
 
-/**
- * Sets up the CLI on `page`'s account with a setup code (`pairCode`, then `velvet join <code>`). Returns the code, a
- * secret (for a test's console-leak check).
- */
+/** A setup code for `page`'s account. */
+export function pairCode(page: Page): Promise<string> {
+  return page.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+}
+
+/** On `page`, whose setup code `code` is: agrees to the device that shows `number`. */
+export async function agree(page: Page, code: string, number: number): Promise<void> {
+  await expect.poll(() => page.evaluate((code) => window.__velvet!.call<LinkState>({ op: "pairPoll", code }).then((s) => s.state), code)).toBe("asks");
+  await page.evaluate((x) => window.__velvet!.call({ op: "pairChoose", ...x }), { code, number });
+}
+
+/** Sets up `b`, at its welcome screen, with `a`'s setup code. Returns the code, a secret (for a console-leak check). */
+export async function link(a: Page, b: Page): Promise<string> {
+  const code = await pairCode(a);
+  const step = await b.evaluate((code) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code }), code);
+  if (step.step !== "number") throw new Error(`expected a number, got ${step.step}`);
+  await agree(a, code, step.number);
+  await expect.poll(() => b.evaluate(() => window.__velvet!.call<SignInStep>({ op: "signInWait" }).then((s) => s.step))).toBe("linked");
+  expect((await b.evaluate(() => window.__velvet!.call<SignInStep>({ op: "signInLinked" }))).step).toBe("done");
+  return code;
+}
+
+/** Sets up the CLI on `page`'s account with a setup code. Returns the code, as `link`. */
 export async function cliJoin(page: Page, cli: Cli): Promise<string> {
-  const code = await page.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
-  await cli(["join", code]);
+  const code = await pairCode(page);
+  let agreed: Promise<void> | null = null;
+  let said = "";
+  await cli(["join", code], (text) => {
+    said += text;
+    const number = /Choose (\d+) on/.exec(said)?.[1];
+    if (number !== undefined) agreed ??= agree(page, code, Number(number));
+  });
+  await agreed;
   return code;
 }
 
@@ -469,11 +497,9 @@ export function appCode(secret: string, ahead = 0): string {
 
 /** A second browser on `a`'s account (a new context, paired with a setup code), as another device would be. */
 export async function pairedDevice(a: Page): Promise<Page> {
-  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
   const b = await (await a.context().browser()!.newContext()).newPage();
   await openApp(b, { paired: false });
-  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
-  expect(step.step).toBe("done");
+  await link(a, b);
   return b;
 }
 

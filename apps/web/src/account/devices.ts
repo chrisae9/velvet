@@ -2,8 +2,20 @@
 import type { TokenExpiry } from "../engine/rpc";
 import { fullDateTime } from "../lib/dateLabels";
 
-export const PAIR_WARNING = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
-export const PAIR_SCOPE = "A token with pair can set up devices, which is as strong as a device.";
+/** What linking a new device says, on either side. */
+export const LINK = {
+  intro: "Your new device signs in and gets your encryption key, with nothing to type.",
+  scan: "Scan this code on your new device, or paste it there.",
+  title: "Link this device?",
+  asks: (device: string) => `${device} wants to join your account. It will be able to see and change all your tasks.`,
+  choose: "Choose the number it shows:",
+  deny: "Don't link",
+  linking: "Linking…",
+  linked: "Device linked.",
+  expired: "This code has expired.",
+  number: "Choose this number on your other device.",
+  waiting: "Waiting for your other device…",
+};
 
 /** A token's scopes, in the server's order, each with its line. `sync` is always included. */
 export const SCOPES: { scope: string; line: string }[] = [
@@ -11,7 +23,6 @@ export const SCOPES: { scope: string; line: string }[] = [
   { scope: "account:read", line: "See the account and its devices and tokens." },
   { scope: "devices:write", line: "Sign out other devices and tokens." },
   { scope: "tokens:write", line: "Create tokens, with at most this token's own scopes." },
-  { scope: "pair", line: PAIR_SCOPE },
 ];
 
 /** A token's scopes in `SCOPES`' order (any the web doesn't know last), comma-separated. */

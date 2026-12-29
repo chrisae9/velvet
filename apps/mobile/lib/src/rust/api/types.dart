@@ -9,7 +9,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `instant`, `invalid`, `new`, `opt`, `parse_date`, `parse_task_id`, `parse_tz`, `parse_uuid`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
 
 class AgendaDayDto {
   final HeadingDto heading;
@@ -252,25 +252,6 @@ class FireNowDto {
 
 enum FreqDto { daily, weekly, monthly, yearly }
 
-/// A single-use pairing grant. `Debug` hides the grant.
-class GrantDto {
-  final String grant;
-  final PlatformInt64 expiresMs;
-
-  const GrantDto({required this.grant, required this.expiresMs});
-
-  @override
-  int get hashCode => grant.hashCode ^ expiresMs.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is GrantDto &&
-          runtimeType == other.runtimeType &&
-          grant == other.grant &&
-          expiresMs == other.expiresMs;
-}
-
 @freezed
 sealed class HeadingDto with _$HeadingDto {
   const HeadingDto._();
@@ -362,8 +343,68 @@ enum JoinModeDto {
   rejoin,
 }
 
+/// This device being linked: `number` is chosen on the other one.
+class JoiningDto {
+  final String server;
+  final int number;
+
+  const JoiningDto({required this.server, required this.number});
+
+  @override
+  int get hashCode => server.hashCode ^ number.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is JoiningDto &&
+          runtimeType == other.runtimeType &&
+          server == other.server &&
+          number == other.number;
+}
+
 /// Whether a session config's key opens the account's data.
 enum KeyFoundDto { unlocks, noData }
+
+@freezed
+sealed class LinkStateDto with _$LinkStateDto {
+  const LinkStateDto._();
+
+  /// The code: no device has used it yet.
+  const factory LinkStateDto.open() = LinkStateDto_Open;
+
+  /// A device has: its name, in its own words, and the numbers to choose from.
+  const factory LinkStateDto.asks({
+    required String deviceName,
+    required Uint8List numbers,
+  }) = LinkStateDto_Asks;
+  const factory LinkStateDto.linking() = LinkStateDto_Linking;
+  const factory LinkStateDto.linked() = LinkStateDto_Linked;
+}
+
+/// What the other device handed over. `Debug` hides the key.
+class LinkedDto {
+  final SignedInDto signed;
+  final String key;
+  final String email;
+
+  const LinkedDto({
+    required this.signed,
+    required this.key,
+    required this.email,
+  });
+
+  @override
+  int get hashCode => signed.hashCode ^ key.hashCode ^ email.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LinkedDto &&
+          runtimeType == other.runtimeType &&
+          signed == other.signed &&
+          key == other.key &&
+          email == other.email;
+}
 
 @freezed
 sealed class ListKeyDto with _$ListKeyDto {
@@ -634,20 +675,6 @@ class NewTokenDto {
           runtimeType == other.runtimeType &&
           token == other.token &&
           id == other.id;
-}
-
-@freezed
-sealed class PairCodeDto with _$PairCodeDto {
-  const PairCodeDto._();
-
-  const factory PairCodeDto.pair({
-    required String server,
-    required String grant,
-    required String key,
-  }) = PairCodeDto_Pair;
-
-  @override
-  String toString() => 'PairCodeDto(<redacted>)';
 }
 
 /// A key typed or pasted: `key` is its raw form.
@@ -1175,7 +1202,7 @@ class SessionInfoDto {
           current == other.current;
 }
 
-/// A new device session (`signup`, `login`, `redeem`). `Debug` hides the token.
+/// A new device session (`signup`, `login`). `Debug` hides the token.
 class SignedInDto {
   final String token;
 

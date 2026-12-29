@@ -483,7 +483,7 @@ async fn tokens_cannot_exceed_their_creator() {
         &s,
         "tokens",
         Some(&maker),
-        json!({ "name": "x", "scopes": ["pair"] }),
+        json!({ "name": "x", "scopes": ["devices:write"] }),
     )
     .await;
     assert_eq!((wider.status, wider.error()), (403, "scope_exceeds_caller"));
@@ -616,13 +616,7 @@ async fn password_check_answers_204_for_the_right_password_and_401_otherwise() {
 async fn password_check_refuses_an_agent_token() {
     let s = open().await;
     let device = token_of(&signup(&s, "ana@example.com").await);
-    let all = [
-        "account:read",
-        "devices:write",
-        "tokens:write",
-        "pair",
-        "sync",
-    ];
+    let all = ["account:read", "devices:write", "tokens:write", "sync"];
     let agent = token(&s, &device, &all).await;
     let by_token = post(
         &s,
@@ -695,17 +689,13 @@ async fn names_are_1_to_100_characters_after_trimming() {
     let bad_names = ["", "   ", too_long.as_str()];
     let signed = |name: &str| json!({ "email": "bo@example.com", "password": PASSWORD, "device_name": name });
     let logged = |name: &str| json!({ "email": "ana@example.com", "password": PASSWORD, "device_name": name });
-    let grant = post(&s, "pair", Some(&device), json!({})).await.body["grant"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let paired = |name: &str| json!({ "grant": grant, "device_name": name });
+    let paired = |name: &str| json!({ "id": "x", "message": "m", "device_name": name, "client_id": uuid::Uuid::nil() });
     let agent = |name: &str| json!({ "name": name, "scopes": ["account:read"] });
     for name in bad_names {
         for (path, token, body) in [
             ("signup", None, signed(name)),
             ("login", None, logged(name)),
-            ("pair/redeem", None, paired(name)),
+            ("pair/approve", Some(device.as_str()), paired(name)),
             ("tokens", Some(device.as_str()), agent(name)),
         ] {
             let a = post(&s, path, token, body).await;
@@ -737,10 +727,6 @@ async fn names_are_1_to_100_characters_after_trimming() {
         .collect();
     assert_eq!(names, ["Pixel 8"]);
     assert_eq!(post(&s, "login", None, logged(&longest)).await.status, 200);
-    assert_eq!(
-        post(&s, "pair/redeem", None, paired(&longest)).await.status,
-        200
-    );
     assert_eq!(
         post(&s, "tokens", Some(&device), agent(&longest))
             .await

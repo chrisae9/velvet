@@ -2,8 +2,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
-import type { AccountState, DeviceMode, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, expect, freePort, openApp, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
+import type { AccountState, DeviceMode, SyncState } from "../src/engine/rpc";
+import { TEST_PASSWORD, expect, freePort, openApp, pairCode, agree, link, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
 
 const welcome = (page: Page) => page.getByRole("heading", { name: "Welcome to Velvet" });
 const account = (page: Page) => page.evaluate(() => window.__velvet!.call<AccountState>({ op: "account" }));
@@ -20,7 +20,6 @@ const sync = (page: Page) => page.evaluate(() => window.__velvet!.call<SyncState
 /** The account's 24 words, as Settings shows them after the password. */
 const wordsOf = (page: Page, password: string) =>
   page.evaluate((p) => window.__velvet!.call<{ words: string; raw: string }>({ op: "showKey", password: p }), password).then((k) => k.words);
-const pairCode = (page: Page) => page.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" })).then((r) => r.code);
 
 /** A second browser (its own storage) at the welcome screen. */
 async function secondBrowser(page: Page): Promise<Page> {
@@ -266,7 +265,7 @@ test("the key step forgives formatting and explains wrong input", async ({ fresh
 
     await field.fill("velvettasks://pair?server=https%3A%2F%2Fexample.test%2Fsync&grant=g&key=k");
     await cont.click();
-    await expect(alert).toContainText("pairing code");
+    await expect(alert).toContainText("setup code");
 
     // Any other key: 32 random bytes in the 43-character form.
     await field.fill(randomBytes(32).toString("base64url"));
@@ -293,6 +292,7 @@ test("set up with a code from another browser", async ({ freshPage: a }) => {
     await expect(b.getByText("Paste the code from Settings → Devices on your other device")).toBeVisible();
     await b.getByRole("textbox", { name: "Code" }).fill(code);
     await b.getByRole("button", { name: "Continue" }).click();
+    await agree(a, code, Number(await b.getByTestId("link-number").innerText()));
     await expect(taskTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
     expect(await deviceMode(b)).toBe("synced");
   } finally {
@@ -302,15 +302,14 @@ test("set up with a code from another browser", async ({ freshPage: a }) => {
 
 test("a used code is refused", async ({ freshPage: a }) => {
   await accountWithTask(a);
-  const code = await pairCode(a);
   const b = await secondBrowser(a);
   const c = await secondBrowser(a);
   try {
-    expect((await b.evaluate((k) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: k }), code)).step).toBe("done");
+    const code = await link(a, b);
     await c.getByRole("button", { name: "Set up with a code" }).click();
     await c.getByRole("textbox", { name: "Code" }).fill(code);
     await c.getByRole("button", { name: "Continue" }).click();
-    await expect(c.getByRole("alert")).toContainText("used or expired");
+    await expect(c.getByRole("alert")).toContainText("Another device used this code.");
     expect(await account(c)).toBeNull();
     expect(await deviceMode(c)).toBe("welcome");
   } finally {
@@ -644,6 +643,7 @@ test("a long first download says that it is still at work", async ({ freshPage: 
   await b.getByRole("button", { name: "Set up with a code" }).click();
   await b.getByLabel("Code").fill(code);
   await b.getByRole("button", { name: "Continue" }).click();
+  await agree(a, code, Number(await b.getByTestId("link-number").innerText()));
   const status = b.getByRole("status").filter({ hasText: "Setting up this device…" });
   await expect(status).toBeVisible();
   await expect(status).not.toContainText("Still working");

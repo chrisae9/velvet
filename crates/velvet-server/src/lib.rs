@@ -492,12 +492,12 @@ impl VelvetServer {
         }
         match state.db.delete_dead_rows(now, ms(DEAD_ROW_KEEP_USED)).await {
             Ok(d) => {
-                if d.sessions + d.invites + d.email_tokens + d.grants > 0 {
+                if d.sessions + d.invites + d.email_tokens + d.pairings > 0 {
                     info!(
                         sessions = d.sessions,
                         invites = d.invites,
                         email_tokens = d.email_tokens,
-                        grants = d.grants,
+                        pairings = d.pairings,
                         "expired sessions and used or expired links removed"
                     );
                 }

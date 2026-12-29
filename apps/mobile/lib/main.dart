@@ -152,7 +152,10 @@ Future<void> _start(Directory dir, String deviceZone) async {
     deviceName: () => name,
   );
   if (const bool.fromEnvironment('VELVET_E2E_SIGNIN')) {
-    await signInForE2e(signIn.redeemCode, dir.parent);
+    await signInForE2e(
+      (code) => linkForE2e(signIn, code, dir.parent),
+      dir.parent,
+    );
   }
   // This isolate already holds the engine, settings and controller, so a push
   // here syncs through the controller (a second BackgroundContext would

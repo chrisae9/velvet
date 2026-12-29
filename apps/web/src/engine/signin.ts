@@ -11,7 +11,7 @@ import { type Second, type SignInStep, toErrorBody } from "./rpc";
 import { type PutBack, type Replayed, type SessionConfig, pendingOutcome } from "./session";
 import type { AccountRecord, Settings } from "./settings";
 
-/** A new session, as the core's `signup`, `login` and `redeem` give it. */
+/** A new session, as the core gives it. */
 export type Signed = { token: string; client_id: string; key_format: number; uid?: string | null };
 
 /**
@@ -27,8 +27,11 @@ export function asksAboutOtherAccount(hasLocal: boolean, lastUid: string | null,
   return !sameEmailAndServer && lastClient !== null && lastClient !== clientId;
 }
 
-/** What `parsePairCode` reads: a pairing code. */
-export type PairCode = { kind: "pair"; server: string; grant: string; key: string };
+/** What the other device handed over: a session and the key. */
+export type LinkedSession = Signed & { key: string; email: string };
+
+/** This device being linked (the core's `DeviceJoiner`): `poll` is null until the other device agreed. */
+export type Joining = { server: string; number: number; poll(): Promise<LinkedSession | null> };
 
 export type SignInDeps = {
   settings: Settings;
@@ -38,12 +41,11 @@ export type SignInDeps = {
   info(server: string): Promise<ServerInfo>;
   signup(server: string, email: string, password: string, deviceName: string, invite: string | null): Promise<Signed>;
   login(server: string, email: string, password: string, deviceName: string, second: Second): Promise<Signed>;
-  redeem(server: string, grant: string, deviceName: string): Promise<Signed>;
+  link(code: string, deviceName: string): Promise<Joining>;
   logout(server: string, token: string): Promise<void>;
   me(server: string, token: string): Promise<Me>;
   /** The raw key of 24 words or a raw key. */
   parseKey(text: string): { key: string };
-  parsePairCode(text: string): PairCode;
   newKey(): string;
   keyWords(raw: string): string;
   probeSession(cfg: SessionConfig): Promise<ServerProbe>;
@@ -93,6 +95,9 @@ const NOT_VELVET = "That address isn't a Velvet server.";
 const HAS_TASKS = "This account already has tasks: enter its 24 words or its key.";
 const DISABLED = "This account is disabled. Ask the server's operator.";
 
+/** How long a session that came over waits for its tab to go on with it. */
+const UNCLAIMED_MS = 30_000;
+
 const CANCELLED = "the sign-in was cancelled";
 
 /** An error carrying a core error body as its message, so `toErrorBody` reads the kind (and code) back. */
@@ -114,7 +119,7 @@ type Pending = {
   uid: string | null;
   /** "Remove them from this device" was chosen: cleared once the key is verified. */
   removeLocal?: boolean;
-  /** The pairing code's key, kept while the other-account question waits. */
+  /** The key the other device sent, kept while the other-account question waits. */
   given?: string | null;
   /** This device's tasks were cleared by this sign-in. */
   cleared?: boolean;
@@ -122,7 +127,7 @@ type Pending = {
   confirmation: boolean;
   /** The account as stored before this sign-in (`same_account` compares with it). */
   before: AccountRecord | null;
-  /** What it signed in with, unless that was a pairing code. */
+  /** What it signed in with, unless another device linked it. */
   password?: string;
   key?: string;
   source?: KeySource;
@@ -141,6 +146,8 @@ export function createSignIn(deps: SignInDeps) {
   // The sign-in in progress. The SharedWorker serves every tab, so there is one for all of them: a sign-in started in
   // any tab replaces it (and revokes its session).
   let pending: Pending | null = null;
+  // Being linked, before there is a sign-in; `linked` once the other device agreed.
+  let joining: { with: Joining; linked: LinkedSession | null } | null = null;
   // Bumped by every cancel: a sign-in whose session was still being made when a cancel came (from any tab; cancel
   // doesn't wait for it) sees the bump and ends.
   let cancels = 0;
@@ -169,8 +176,11 @@ export function createSignIn(deps: SignInDeps) {
   /** Ends the sign-in in progress: its session is revoked. */
   async function drop() {
     const p = pending;
+    const j = joining;
     pending = null;
+    joining = null;
     if (p !== null) await revoke(p.server, p.signed.token);
+    if (j !== null && j.linked !== null) await revoke(j.with.server, j.linked.token);
   }
 
   /**
@@ -192,7 +202,7 @@ export function createSignIn(deps: SignInDeps) {
     }
   }
 
-  /** Rule 1's messages for a failed `signup`, `login` or `redeem`. */
+  /** Rule 1's messages for a failed `signup`, `login` or `link`. */
   async function sessionError(e: unknown, server: string): Promise<Error> {
     const body = toErrorBody(e);
     if (body.kind === "sync_unreachable") return coreError("sync_unreachable", UNREACHABLE);
@@ -208,10 +218,9 @@ export function createSignIn(deps: SignInDeps) {
   }
 
   /**
-   * Starts a sign-in with the session `get` makes, then picks its key. `email` null: the account's, from `me` (a
-   * pairing code).
+   * Starts a sign-in with the session `get` makes, then picks its key; `given`: the one the other device sent.
    */
-  async function start(server: string, email: string | null, signup: boolean, get: () => Promise<Signed>, given: string | null, password?: string) {
+  async function start(server: string, email: string, signup: boolean, get: () => Promise<Signed>, given: string | null, password?: string) {
     const gen = cancels; // before drop(): a cancel while it revokes the earlier sign-in counts
     await drop();
     let signed: Signed;
@@ -222,17 +231,7 @@ export function createSignIn(deps: SignInDeps) {
     } catch (e) {
       throw await sessionError(e, server);
     }
-    let uid = signed.uid ?? null;
-    if (email === null) {
-      try {
-        const me = await deps.me(server, signed.token);
-        email = me.email;
-        uid = uid ?? me.uid ?? null;
-      } catch (e) {
-        await revoke(server, signed.token);
-        throw e;
-      }
-    }
+    const uid = signed.uid ?? null;
     const before = await s.get("account");
     if (cancels !== gen) {
       await revoke(server, signed.token);
@@ -471,11 +470,54 @@ export function createSignIn(deps: SignInDeps) {
       return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName, second), null, password);
     },
 
-    /** A pairing code. One the core refuses throws its error as it is. */
+    /** A setup code. One the core refuses throws its error as it is. */
     async redeemCode(code: string): Promise<SignInStep> {
-      const c = deps.parsePairCode(code);
-      const srv = deps.normalizeServer(c.server);
-      return start(srv, null, false, () => deps.redeem(srv, c.grant, deps.deviceName), c.key);
+      const gen = cancels;
+      await drop();
+      let j: Joining;
+      try {
+        j = await deps.link(code, deps.deviceName);
+      } catch (e) {
+        throw await sessionError(e, "");
+      }
+      if (cancels !== gen) throw coreError("invalid_input", CANCELLED);
+      joining = { with: j, linked: null };
+      return { step: "number", number: j.number };
+    },
+
+    /** Whether the other device agreed. It waits for the network only: no other op waits for it. */
+    async wait(): Promise<SignInStep> {
+      const j = joining;
+      if (j === null) throw coreError("invalid_input", CANCELLED);
+      if (j.linked === null) {
+        let linked: LinkedSession | null;
+        try {
+          linked = await j.with.poll();
+        } catch (e) {
+          if (joining === j && j.linked === null) joining = null;
+          throw e;
+        }
+        if (linked === null) return { step: "number", number: j.with.number };
+        if (joining !== j) {
+          await revoke(j.with.server, linked.token);
+          throw coreError("invalid_input", CANCELLED);
+        }
+        j.linked = linked;
+        // Its tab may have gone meanwhile: nobody goes on with it.
+        setTimeout(() => {
+          if (joining === j) void drop();
+        }, UNCLAIMED_MS);
+      }
+      return { step: "linked" };
+    },
+
+    /** The other device agreed: the sign-in, with the key it sent. */
+    linked(): Promise<SignInStep> {
+      const j = joining;
+      const linked = j?.linked ?? null;
+      if (j === null || linked === null) return Promise.reject(coreError("invalid_input", CANCELLED));
+      joining = null;
+      return start(j.with.server, linked.email, false, () => Promise.resolve(linked), linked.key);
     },
 
     /** At the key step: the entered key. A key the core refuses stays on the step, with its error. */

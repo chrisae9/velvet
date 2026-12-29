@@ -193,8 +193,9 @@ next to Prio instead of updating it.
 2. On a device that is signed in (the web app or the CLI), show a setup code:
    **Settings -> Account and devices -> Set up another device**, or
    `velvet pair`.
-3. In the new app choose **Set up with a code** and scan or paste it. No
-   password or key to type.
+3. In the new app choose **Set up with a code** and scan or paste it, then
+   choose the number it shows on the signed-in device. No password or key to
+   type.
 
 From now on, don't use the Prio app: it is still a Prio 0.7 device. In it,
 list names read "Velvet list: ..." and repeats disappear, and a list renamed

@@ -45,6 +45,31 @@ final class OtherAccountStep extends SignInStep {
   String toString() => 'OtherAccountStep(other: $other, email: $email)';
 }
 
+/// Set up with a code: [number] is chosen on the other device; [SignIn.wait]
+/// says when it was.
+final class NumberStep extends SignInStep {
+  final int number;
+  const NumberStep(this.number);
+
+  @override
+  bool operator ==(Object other) =>
+      other is NumberStep && other.number == number;
+
+  @override
+  int get hashCode => Object.hash(NumberStep, number);
+
+  @override
+  String toString() => 'NumberStep($number)';
+}
+
+/// The other device agreed: [SignIn.linked] goes on.
+final class LinkedStep extends SignInStep {
+  const LinkedStep();
+
+  @override
+  String toString() => 'LinkedStep()';
+}
+
 /// The account has tasks: enter its 24 words or its key. [rotated]: its key
 /// was replaced on another device.
 final class KeyStep extends SignInStep {
@@ -261,6 +286,18 @@ class _Stay {
   const _Stay(this.error);
 }
 
+/// This device being linked with the setup code [code].
+class _Joining {
+  final String code;
+  final String server;
+  final int number;
+
+  /// Once the other device agreed. Holds secrets: never log it.
+  LinkedDto? linked;
+
+  _Joining(this.code, this.server, this.number);
+}
+
 enum _KeySource { given, pending, stored, generated }
 
 /// The sign-in in progress. Holds secrets: never log it.
@@ -270,7 +307,7 @@ class _Pending {
   SignedInDto signed;
   final bool signup;
 
-  /// What it signed in with, unless that was a pairing code.
+  /// What it signed in with, unless another device linked it.
   final String? password;
 
   /// The account's id on the server, when it sent one.
@@ -283,7 +320,7 @@ class _Pending {
   /// "Add them" was chosen: this device's tasks are another account's.
   bool addLocal = false;
 
-  /// The pairing code's key, kept while the other-account question waits.
+  /// The key the other device sent, kept while the other-account question waits.
   String? given;
 
   /// This device's tasks were cleared by this sign-in.
@@ -349,6 +386,9 @@ class SignIn {
 
   _Pending? _pending;
 
+  /// Being linked, before there is a sign-in.
+  _Joining? _joining;
+
   /// Bumped by every cancel: a sign-in whose session was still being made
   /// when a cancel came (cancel doesn't wait for it) sees the bump and ends.
   int _cancels = 0;
@@ -380,8 +420,11 @@ class SignIn {
   /// Ends the sign-in in progress: its session is revoked.
   Future<void> _drop() async {
     final p = _pending;
+    final j = _joining;
     _pending = null;
+    _joining = null;
     if (p != null) await _revoke(p.server, p.signed.token);
+    if (j?.linked case final l?) await _revoke(j!.server, l.signed.token);
   }
 
   /// Runs a step of the sign-in in progress. A [_Stay] error keeps it where
@@ -424,7 +467,7 @@ class SignIn {
     }
   }
 
-  /// Rule 1's messages for a failed `signup`, `login` or `redeem`.
+  /// Rule 1's messages for a failed `signup`, `login` or `joinStart`.
   Future<Object> _sessionError(Object e, String server) async {
     if (e is! VelvetException) return e;
     if (e.kind == 'sync_unreachable') {
@@ -449,11 +492,11 @@ class SignIn {
     return e;
   }
 
-  /// Starts a sign-in with the session [get] makes, then picks its key.
-  /// [email] null: the account's, from `me` (a pairing code).
+  /// Starts a sign-in with the session [get] makes, then picks its key;
+  /// [given]: the one the other device sent.
   Future<SignInStep> _start(
     String server,
-    String? email,
+    String email,
     bool signup,
     Future<SignedInDto> Function() get,
     String? given, [
@@ -471,17 +514,7 @@ class SignIn {
     } on Object catch (e) {
       throw await _sessionError(e, server);
     }
-    var uid = signed.uid;
-    if (email == null) {
-      try {
-        final me = await engine.me(server, signed.token);
-        email = me.email;
-        uid ??= me.uid;
-      } on Object {
-        await _revoke(server, signed.token);
-        rethrow;
-      }
-    }
+    final uid = signed.uid;
     final before = settings.account;
     if (_cancels != gen) {
       await _revoke(server, signed.token);
@@ -855,21 +888,57 @@ class SignIn {
     );
   }
 
-  /// Signs in with a pairing code (from Settings → Devices on another
-  /// device). One the core refuses throws its error as it is.
+  /// A setup code (from Settings → Devices on another device). One the core
+  /// refuses throws its error as it is.
   Future<SignInStep> redeemCode(String code) async {
-    final c = engine.parsePairCode(code);
-    switch (c) {
-      case PairCodeDto_Pair(:final server, :final grant, :final key):
-        final srv = engine.normalizeServer(server);
-        return _start(
-          srv,
-          null,
-          false,
-          () async => engine.redeem(srv, grant, await deviceName()),
-          key,
-        );
+    final gen = _cancels;
+    await _drop();
+    JoiningDto j;
+    try {
+      j = await engine.joinStart(code, await deviceName());
+    } on Object catch (e) {
+      throw await _sessionError(e, '');
     }
+    if (_cancels != gen) throw _cancelledError();
+    _joining = _Joining(code, j.server, j.number);
+    return NumberStep(j.number);
+  }
+
+  /// Whether the other device agreed: [NumberStep] again, or [LinkedStep].
+  /// It waits for the network only, so nothing else waits for it.
+  Future<SignInStep> wait() async {
+    final j = _joining;
+    if (j == null) throw _cancelledError();
+    if (j.linked != null) return const LinkedStep();
+    LinkedDto? linked;
+    try {
+      linked = await engine.joinPoll(j.code);
+    } on Object {
+      if (identical(_joining, j)) _joining = null;
+      rethrow;
+    }
+    if (linked == null) return NumberStep(j.number);
+    if (!identical(_joining, j)) {
+      await _revoke(j.server, linked.signed.token);
+      throw _cancelledError();
+    }
+    j.linked = linked;
+    return const LinkedStep();
+  }
+
+  /// The other device agreed: the sign-in, with the key it sent.
+  Future<SignInStep> linked() async {
+    final j = _joining;
+    final linked = j?.linked;
+    if (j == null || linked == null) throw _cancelledError();
+    _joining = null;
+    return _start(
+      j.server,
+      linked.email,
+      false,
+      () async => linked.signed,
+      linked.key,
+    );
   }
 
   /// At the key step: the entered key. A key the core refuses stays on the

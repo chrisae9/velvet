@@ -203,18 +203,7 @@ void main() {
     expect(words.split(' '), hasLength(24));
     expect(api.parseKey(words.toUpperCase()).key, raw);
 
-    final link = api.pairLink('https://tasks.example.test/', 'g-123', raw);
-    final code = api.parsePairCode(link);
-    expect(
-      code,
-      PairCodeDto.pair(
-        server: 'https://tasks.example.test',
-        grant: 'g-123',
-        key: raw,
-      ),
-    );
-    expect(code.toString(), isNot(contains(raw)));
-    expect(code.toString(), isNot(contains('g-123')));
+    const link = 'velvettasks://pair?v=2&server=x&id=i&psk=p';
     expect(
       () => api.parseKey(link),
       throwsA(

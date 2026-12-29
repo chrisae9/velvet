@@ -12,6 +12,8 @@ pub mod iter;
 pub mod join;
 pub mod key;
 pub mod keys;
+pub mod link_device;
+pub mod linking;
 pub mod model;
 pub mod order;
 pub mod pairing;

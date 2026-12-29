@@ -8,10 +8,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub struct Scopes(u8);
 
 /// Every scope's name and bit, sorted by name (the serialized order).
-const NAMES: [(&str, Scopes); 5] = [
+const NAMES: [(&str, Scopes); 4] = [
     ("account:read", Scopes::ACCOUNT_READ),
     ("devices:write", Scopes::DEVICES_WRITE),
-    ("pair", Scopes::PAIR),
     ("sync", Scopes::SYNC),
     ("tokens:write", Scopes::TOKENS_WRITE),
 ];
@@ -25,10 +24,8 @@ impl Scopes {
     pub const DEVICES_WRITE: Scopes = Scopes(1 << 2);
     /// `tokens:write`: create tokens, with at most the creator's scopes.
     pub const TOKENS_WRITE: Scopes = Scopes(1 << 3);
-    /// `pair`: create pairing grants.
-    pub const PAIR: Scopes = Scopes(1 << 4);
     /// Every scope: what a device session has.
-    pub const ALL: Scopes = Scopes((1 << 5) - 1);
+    pub const ALL: Scopes = Scopes((1 << 4) - 1);
 
     /// The scopes named in `names`, plus `sync`. An unknown name is an error.
     pub fn parse(names: &[String]) -> Result<Scopes, String> {
@@ -87,9 +84,9 @@ mod tests {
         let s = Scopes::parse(&[]).unwrap();
         assert_eq!(s, Scopes::SYNC);
         assert_eq!(s.names(), vec!["sync"]);
-        let s = Scopes::parse(&strings(&["pair"])).unwrap();
+        let s = Scopes::parse(&strings(&["account:read"])).unwrap();
         assert!(s.contains(Scopes::SYNC));
-        assert!(s.contains(Scopes::PAIR));
+        assert!(s.contains(Scopes::ACCOUNT_READ));
         assert!(!s.contains(Scopes::TOKENS_WRITE));
     }
 
@@ -103,15 +100,9 @@ mod tests {
 
     #[test]
     fn all_has_every_scope_and_contains_is_a_superset_check() {
-        let every = strings(&[
-            "sync",
-            "account:read",
-            "devices:write",
-            "tokens:write",
-            "pair",
-        ]);
+        let every = strings(&["sync", "account:read", "devices:write", "tokens:write"]);
         assert_eq!(Scopes::parse(&every).unwrap(), Scopes::ALL);
-        let some = Scopes::parse(&strings(&["account:read", "pair"])).unwrap();
+        let some = Scopes::parse(&strings(&["account:read", "devices:write"])).unwrap();
         assert!(Scopes::ALL.contains(some));
         assert!(!some.contains(Scopes::ALL));
         assert!(some.contains(some));
@@ -124,7 +115,8 @@ mod tests {
         assert_eq!(json, r#"["account:read","sync","tokens:write"]"#);
         assert_eq!(serde_json::from_str::<Scopes>(&json).unwrap(), s);
         assert!(serde_json::from_str::<Scopes>(r#"["nope"]"#).is_err());
-        // Removed in 0.5.
+        // Removed.
+        assert!(serde_json::from_str::<Scopes>(r#"["pair"]"#).is_err());
         assert!(serde_json::from_str::<Scopes>(r#"["taskwarrior"]"#).is_err());
     }
 }

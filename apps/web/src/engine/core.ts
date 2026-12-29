@@ -1,7 +1,7 @@
 // The engine host shared by the SharedWorker and dedicated-worker entry points.
 /// <reference types="vite/client" />
-import init, { VelvetWasm } from "../../pkg/velvet_wasm.js";
-import type { Grant } from "../core/generated/Grant";
+import init, { DeviceJoiner, DeviceLinker, VelvetWasm } from "../../pkg/velvet_wasm.js";
+import type { LinkState } from "../core/generated/LinkState";
 import type { Plan } from "../core/generated/Plan";
 import type { SyncFailure } from "../core/generated/SyncFailure";
 import { webDeviceName } from "../lib/deviceName";
@@ -50,7 +50,7 @@ import {
 import { type PendingKey, clearAll, del, get, put, settings } from "./settings";
 import { createLiveStream } from "./liveStream";
 import { type StartupSync, createStartupSync } from "./startupSync";
-import { type PairCode, type Signed as NewSession, createSignIn } from "./signin";
+import { type LinkedSession, type Signed as NewSession, createSignIn } from "./signin";
 import { createWaitingEdits } from "./waitingEdits";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
@@ -174,11 +174,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     info: async (server) => JSON.parse(await VelvetWasm.accountInfo(server)) as ServerInfo,
     signup: (server, email, password, name, invite) => newSession(VelvetWasm.signup(server, email, password, name, invite)),
     login: (server, email, password, name, second) => newSession(VelvetWasm.login(server, email, password, name, second.code, second.passkey && J(second.passkey))),
-    redeem: (server, grant, name) => newSession(VelvetWasm.redeem(server, grant, name)),
+    link: async (code, name) => {
+      const j = await DeviceJoiner.start(code, name);
+      return { server: j.server, number: j.number, poll: async () => JSON.parse(await j.poll()) as LinkedSession | null };
+    },
     logout: (server, token) => VelvetWasm.logout(server, token),
     me,
     parseKey: (text) => JSON.parse(VelvetWasm.parseKey(text)) as { key: string },
-    parsePairCode: (text) => JSON.parse(VelvetWasm.parsePairCode(text)) as PairCode,
     newKey: () => VelvetWasm.newKey(),
     keyWords: (raw) => VelvetWasm.keyWords(raw),
     probeSession: async (cfg) => (await VelvetWasm.probeSession(J(cfg))) as ServerProbe,
@@ -387,6 +389,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     const from = own?.server ?? (server !== null && session !== null ? server : ownSyncUrl(self.location.origin));
     return JSON.parse(await VelvetWasm.billingPlan(from)) as Plan;
   }
+
+  // The device being linked from here: the latest setup code's, for all tabs.
+  let linker: DeviceLinker | null = null;
+  const linkerOf = (code: string): DeviceLinker => {
+    if (linker === null || linker.code !== code) throw coreError("account", "This setup code has expired. Make a new one.");
+    return linker;
+  };
 
   /** A sign-in op; a sign-in that ends stored makes this device synced. */
   async function signInOp(f: () => Promise<SignInStep>): Promise<SignInStep> {
@@ -649,6 +658,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return JSON.parse(await VelvetWasm.secondStepOptions(req.server === null ? ownSyncUrl(self.location.origin) : VelvetWasm.normalizeServer(req.server), req.email.trim(), req.password)) as unknown;
       case "redeemCode":
         return signInOp(() => signIn.redeemCode(req.code));
+      case "signInWait":
+        return signIn.wait();
+      case "signInLinked":
+        return signInOp(() => signIn.linked());
       case "signInKey":
         return signInOp(() => signIn.key(req.key));
       case "signInContinue":
@@ -780,15 +793,34 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         await VelvetWasm.resetConfirm(ownSyncUrl(self.location.origin), req.token, req.password);
         return null;
       case "pairCode":
+        return withSession(async (x) => {
+          linker = await DeviceLinker.start(x.server, x.token);
+          return { code: linker.code };
+        });
+      case "pairPoll":
+        return withSession(async () => {
+          const l = linkerOf(req.code);
+          const state = JSON.parse(await l.poll()) as LinkState;
+          if (state.state === "linked" && linker === l) linker = null;
+          return state;
+        });
+      case "pairChoose":
         // Exclusive: a key replacement (in any tab) can't hand out the key it is replacing.
         return exclusive(
           () =>
             withSession(async (x) => {
-              const g = JSON.parse(await VelvetWasm.pair(x.server, x.token)) as Grant;
-              return { code: VelvetWasm.pairLink(x.server, g.grant, x.key), expiresMs: g.expires_ms };
+              await linkerOf(req.code).choose(req.number, J({ server: x.server, token: x.token, client_id: x.account.clientId, key: x.key, key_format: x.account.keyFormat }), x.account.email);
+              return null;
             }),
           false,
         );
+      case "pairDeny":
+        await withSession(() => {
+          const l = linkerOf(req.code);
+          linker = null;
+          return l.deny();
+        });
+        return null;
       case "rotateKey":
         return rotateKey(req.password);
       case "rotateAbort": {

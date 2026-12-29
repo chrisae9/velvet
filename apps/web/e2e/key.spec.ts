@@ -2,8 +2,8 @@
 // replacement) and Set up Taskwarrior.
 import type { Browser, Locator, Page, Route } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
-import type { AccountState, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, expect, openApp, signUp, test } from "./fixtures";
+import type { AccountState, SyncState } from "../src/engine/rpc";
+import { TEST_PASSWORD, expect, link, openApp, signUp, test } from "./fixtures";
 
 const WRONG_PASSWORD = "not the password at all";
 const SAVE_WORDS = "Save these in your password manager. Without them, nobody can recover your tasks.";
@@ -106,12 +106,9 @@ async function signedUpWithTask(page: Page, task: string): Promise<{ email: stri
 
 /** A second device on `a`'s account, set up with a pairing code. */
 async function pairedDevice(a: Page): Promise<Page> {
-  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
-  secrets.push(code);
   const b = await newPage(a.context().browser()!);
   await openApp(b, { paired: false });
-  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
-  expect(step.step).toBe("done");
+  secrets.push(await link(a, b));
   await b.getByTestId("list-card").first().waitFor();
   return b;
 }

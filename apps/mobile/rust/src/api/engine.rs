@@ -612,7 +612,12 @@ mod tests {
         send(a::account_info(s()));
         send(a::signup(s(), s(), s(), s(), None));
         send(a::login(s(), s(), s(), s(), None));
-        send(a::redeem(s(), s(), s()));
+        send(a::link_start(s(), s()));
+        send(a::link_poll(s()));
+        send(a::link_choose(s(), 0, cfg(), s()));
+        send(a::link_deny(s()));
+        send(a::join_start(s(), s()));
+        send(a::join_poll(s()));
         send(a::logout(s(), s()));
         send(a::me(s(), s(), s()));
         send(a::sessions(s(), s()));
@@ -628,7 +633,6 @@ mod tests {
         send(a::check_password(s(), s(), s()));
         send(a::verify_resend(s(), s()));
         send(a::reset_request(s(), s()));
-        send(a::pair(s(), s()));
         send(a::rotate_abort(s(), s(), s()));
         send(a::rotate_commit(
             s(),

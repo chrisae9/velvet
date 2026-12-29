@@ -25,6 +25,7 @@ import '../settings/export.dart';
 import '../common/copy_secret.dart';
 import '../theme.dart';
 import 'code_entry.dart';
+import 'pair_panel.dart' show linkPollEvery;
 import 'password_prompt.dart' show confirm;
 import 'strength_meter.dart';
 import 'subscription_panel.dart';
@@ -59,7 +60,7 @@ const joinOptions = [
 const rejoinOption = JoinOption(JoinModeDto.rejoin, rejoinLabel, rejoinHelp);
 
 /// A failed sign-in op as a sentence (the web's `signInErrorText`): "invalid
-/// key: …" becomes "That isn't a valid key (…).", a bad pairing code
+/// key: …" becomes "That isn't a valid key (…).", a bad setup code
 /// likewise; other invalid input reads as a sentence; anything else keeps
 /// its message. Only ever the exception's message.
 String signInErrorText(Object e) {
@@ -72,10 +73,10 @@ String signInErrorText(Object e) {
   ).firstMatch(m)?.group(1);
   if (key != null) return "That isn't a valid key ($key).";
   final code = RegExp(
-    r'^invalid pairing code: (.*)$',
+    r'^invalid setup code: (.*)$',
     dotAll: true,
   ).firstMatch(m)?.group(1);
-  if (code != null) return "That isn't a valid pairing code ($code).";
+  if (code != null) return "That isn't a valid setup code ($code).";
   return errorSentence(e);
 }
 
@@ -282,6 +283,25 @@ class _SignInFlowState extends State<SignInFlow> {
       });
     } finally {
       if (mine == _gen && mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// At the [NumberStep]: goes on once the other device agreed; an error ends
+  /// it.
+  Future<void> _wait() async {
+    final mine = _gen;
+    try {
+      final next = await _scope.signIn.wait();
+      if (mine != _gen || !mounted || next is! LinkedStep) return;
+      setState(() => _step = next);
+      unawaited(_run((s) => s.linked()));
+    } on Object catch (e) {
+      if (mine != _gen || !mounted) return;
+      _active = false;
+      setState(() {
+        _step = null;
+        _error = signInErrorText(e);
+      });
     }
   }
 
@@ -642,6 +662,11 @@ class _SignInFlowState extends State<SignInFlow> {
   // ---- the steps ----
 
   List<Widget> _stepChildren(SignInStep step) => switch (step) {
+    NumberStep(:final number) => [
+      _NumberStep(number: number, onPoll: _wait),
+      _buttons(const SizedBox.shrink(), back: 'Cancel'),
+    ],
+    LinkedStep() => _feedback('Setting up this device…'),
     KeyStep(:final rotated) => [
       _KeyStep(
         rotated: rotated,
@@ -1104,4 +1129,61 @@ class _BusyStatusState extends State<BusyStatus> {
       ],
     ),
   );
+}
+
+/// The number to choose on the other device, until it was.
+class _NumberStep extends StatefulWidget {
+  const _NumberStep({required this.number, required this.onPoll});
+
+  final int number;
+  final Future<void> Function() onPoll;
+
+  @override
+  State<_NumberStep> createState() => _NumberStepState();
+}
+
+class _NumberStepState extends State<_NumberStep> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _again();
+  }
+
+  void _again() => _timer = Timer(linkPollEvery, () async {
+    await widget.onPoll();
+    if (mounted) _again();
+  });
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Choose this number on your other device.'),
+        const SizedBox(height: 16),
+        Text(
+          '${widget.number}',
+          key: const ValueKey('link-number'),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.displayLarge,
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Waiting for your other device…',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
 }

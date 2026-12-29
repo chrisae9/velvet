@@ -433,15 +433,20 @@ void main() {
     expect(out.settings.encryptionSecret, key);
   });
 
-  test('pair code carries the key and the time it was received', () async {
+  test('a setup code carries the time it was received, and no key', () async {
     final r = await rig();
     final p = await r.service.pairCode();
-    expect(
-      p.code,
-      'velvettasks://pair?server=$server&grant=fake-grant&key=$key',
-    );
+    expect(p.code, fakeSetupCode);
     expect(p.receivedAt, r.clock.now());
-    expect(p.toString(), isNot(contains(key)));
+    expect(p.toString(), isNot(contains('fake-secret')));
+  });
+
+  test("the chosen number sends this device's key", () async {
+    final r = await rig();
+    await r.service.linkChoose('code', 64);
+    final call = r.engine.callsTo('linkChoose').single;
+    expect(call.args['number'], 64);
+    expect(call.args['key'], key);
   });
 
   test('resolve rejoin returns what it added and left out', () async {

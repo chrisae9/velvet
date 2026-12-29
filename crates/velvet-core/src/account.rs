@@ -127,7 +127,7 @@ pub struct ServerInfo {
     pub vapid_public_key: Option<String>,
 }
 
-/// A new device session (`signup`, `login`, `pair/redeem`).
+/// A new device session (`signup`, `login`, `pair/wait`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedIn {
     pub session: Session,
@@ -405,24 +405,6 @@ impl TokenExpiry {
 pub struct NewToken {
     pub token: Session,
     pub id: i64,
-}
-
-/// `POST pair`: a single-use pairing code.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-pub struct Grant {
-    pub grant: String,
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub expires_ms: i64,
-}
-
-impl std::fmt::Debug for Grant {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Grant")
-            .field("grant", &"<redacted>")
-            .field("expires_ms", &self.expires_ms)
-            .finish()
-    }
 }
 
 /// The account API of the server at `server` (the base devices sync
@@ -881,15 +863,95 @@ impl<H: Http> AccountApi<H> {
         Ok(())
     }
 
-    /// A single-use pairing code.
-    pub async fn pair(&self, session: &Session) -> Result<Grant> {
-        parse(&self.send("POST", "pair", Some(session), None).await?)
+    /// Starts linking a new device ([`crate::link_device`]): the pairing's id.
+    pub async fn pair(&self, session: &Session) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Body {
+            id: String,
+        }
+        Ok(parse::<Body>(&self.send("POST", "pair", Some(session), None).await?)?.id)
     }
 
-    /// A device session from a pairing code.
-    pub async fn redeem(&self, grant: &str, device_name: &str) -> Result<SignedIn> {
-        let body = json!({ "grant": grant, "device_name": device_name });
-        signed_in(&self.send("POST", "pair/redeem", None, Some(body)).await?)
+    /// The new device's message; the token to wait with.
+    pub async fn pair_join(&self, id: &str, message: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Body {
+            wait_token: String,
+        }
+        let body = json!({ "id": id, "message": message });
+        let resp = self.send("POST", "pair/join", None, Some(body)).await?;
+        Ok(parse::<Body>(&resp)?.wait_token)
+    }
+
+    /// The pairing's state, and once `linked` the new session, whose token is
+    /// `wait_token`, with the other device's message.
+    pub async fn pair_wait(
+        &self,
+        wait_token: &str,
+    ) -> Result<(String, Option<(SignedIn, String)>)> {
+        #[derive(Deserialize)]
+        struct Body {
+            state: String,
+            uid: Option<Uuid>,
+            client_id: Option<Uuid>,
+            key_format: Option<u8>,
+            message: Option<String>,
+        }
+        let body = json!({ "wait_token": wait_token });
+        let resp = self.send("POST", "pair/wait", None, Some(body)).await?;
+        let b: Body = parse(&resp)?;
+        if b.state != "linked" {
+            return Ok((b.state, None));
+        }
+        let bad = || bad_answer(resp.status);
+        let signed = SignedIn {
+            session: Session::new(wait_token.to_string()).map_err(|_| bad())?,
+            uid: b.uid,
+            client_id: b.client_id.ok_or_else(bad)?,
+            key_format: KeyFormat::from_u8(b.key_format.ok_or_else(bad)?).map_err(|_| bad())?,
+        };
+        Ok((b.state, Some((signed, b.message.ok_or_else(bad)?))))
+    }
+
+    /// The pairing's state, and the new device's message once there is one.
+    pub async fn pair_status(
+        &self,
+        session: &Session,
+        id: &str,
+    ) -> Result<(String, Option<String>)> {
+        #[derive(Deserialize)]
+        struct Body {
+            state: String,
+            message: Option<String>,
+        }
+        let body = json!({ "id": id });
+        let resp = self.send("POST", "pair/status", Some(session), Some(body));
+        let b: Body = parse(&resp.await?)?;
+        Ok((b.state, b.message))
+    }
+
+    /// `client_id`: whose key `message` holds.
+    pub async fn pair_approve(
+        &self,
+        session: &Session,
+        id: &str,
+        message: &str,
+        device_name: &str,
+        client_id: Uuid,
+    ) -> Result<()> {
+        let body = json!({
+            "id": id, "message": message, "device_name": device_name, "client_id": client_id,
+        });
+        self.send("POST", "pair/approve", Some(session), Some(body))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn pair_deny(&self, session: &Session, id: &str) -> Result<()> {
+        let body = json!({ "id": id });
+        self.send("POST", "pair/deny", Some(session), Some(body))
+            .await?;
+        Ok(())
     }
 
     /// Starts a key rotation: the pending client id.
@@ -1336,15 +1398,15 @@ mod tests {
             })
         );
 
-        let grant = Grant {
-            grant: "secret-code".into(),
-            expires_ms: 5,
+        use crate::link_device::LinkState;
+        let asks = LinkState::Asks {
+            device_name: "Pixel".into(),
+            numbers: [27, 64, 81],
         };
         assert_eq!(
-            serde_json::to_value(&grant).unwrap(),
-            json!({ "grant": "secret-code", "expires_ms": 5 })
+            serde_json::to_value(&asks).unwrap(),
+            json!({ "state": "asks", "device_name": "Pixel", "numbers": [27, 64, 81] })
         );
-        assert!(!format!("{grant:?}").contains("secret-code"));
 
         let strength = crate::strength::Strength {
             score: 1,

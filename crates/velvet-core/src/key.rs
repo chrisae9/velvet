@@ -123,7 +123,7 @@ fn raw_key(t: &str) -> Result<Option<EncryptionKey>> {
     Ok(None)
 }
 
-/// Accepts only the 43-character raw key (pairing codes carry no other form).
+/// Accepts only the 43-character raw key (keys that were stored have no other form).
 pub fn parse_raw(input: &str) -> Result<EncryptionKey> {
     raw_key(input.trim())?.ok_or_else(|| bad("expected the 43-character key"))
 }
@@ -137,7 +137,7 @@ pub fn parse_key(input: &str) -> Result<ParsedKey> {
             .is_some_and(|p| p.eq_ignore_ascii_case("prio://"))
     {
         return Err(bad(
-            "this is a pairing code: use it to set up the device, not as a key",
+            "this is a setup code: use it to set up the device, not as a key",
         ));
     }
     if let Some(key) = raw_key(t)? {
@@ -278,11 +278,11 @@ mod tests {
 
     #[test]
     fn pairing_code_in_key_prompt_is_explained() {
-        assert!(err("VELVETTASKS://pair?server=x").contains("this is a pairing code"));
+        assert!(err("VELVETTASKS://pair?server=x").contains("this is a setup code"));
         let e = err("velvettasks://pair?server=x&grant=y&key=z");
         assert_eq!(
             e,
-            "invalid key: this is a pairing code: use it to set up the device, not as a key"
+            "invalid key: this is a setup code: use it to set up the device, not as a key"
         );
     }
 
@@ -315,7 +315,7 @@ mod tests {
         ] {
             let e = err(input);
             assert!(!e.contains("0.3"), "{input}: {e}");
-            assert!(e.contains("this is a pairing code"), "{input}: {e}");
+            assert!(e.contains("this is a setup code"), "{input}: {e}");
         }
     }
 

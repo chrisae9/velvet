@@ -505,7 +505,7 @@ fn nag_and_priority_are_set_shown_and_cleared() {
     assert!(fail(a, &["edit", id, "--priority", "high"]).contains("H, M or L"));
 }
 
-/// `velvet join` takes pairing codes, not keys: a bare key changes nothing.
+/// `velvet join` takes setup codes, not keys: a bare key changes nothing.
 #[test]
 fn join_with_a_bare_key_stores_nothing() {
     let b = tempfile::tempdir().unwrap();

@@ -13,7 +13,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 - **Volume:** `/data` (`DATA_DIR`) holds both databases:
   - `taskchampion-sync-server.sqlite3`: the sync data (encrypted task history), in the stock sync
     server's schema.
-  - `velvet-server.sqlite3`: accounts, sessions, invites, email links, pairing grants, pending key
+  - `velvet-server.sqlite3`: accounts, sessions, invites, email links, pairings, pending key
     rotations, push registrations (with their keys) and the server's VAPID signing key.
 
   Back up the whole volume: losing it loses the tasks stored on the server and every account. A
@@ -78,7 +78,7 @@ zero or an unparsable value is a start-up error naming the variable.
 | `ADMIN_RESET_LINK_HOURS`     | `24`    | Lifetime of an `admin reset-link` link. |
 | `SET_PASSWORD_LINK_DAYS`     | `7`     | Lifetime of the set-password link `admin create-user` prints. |
 | `INVITE_DAYS`                | `7`     | Lifetime of an invite (`admin invite` without `--expires`). |
-| `PAIRING_MINUTES`            | `10`    | Lifetime of a pairing code (single use). |
+| `PAIRING_MINUTES`            | `10`    | Lifetime of a setup code (single use). |
 | `UNCONFIRMED_DAYS`           | `7`     | Decoy sessions are deleted after this; with confirmation on, so are accounts whose address is still unconfirmed (unless they hold sync data). |
 | `RATE_LOGIN_PER_MIN`         | `10`    | Sign-ins per (IP, email) per minute. |
 | `RATE_LOGIN_IP_PER_MIN`      | `30`    | Sign-ins per IP per minute, and separately as many reset requests. |
@@ -172,8 +172,12 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST verify/resend`   | session           | A new verification link if the address is still unconfirmed: `202`. |
 | `POST reset/request`   | none              | `{email}` → `202`, whether or not the address has an account; with SMTP, a confirmed address gets a reset link. `429 rate_limited` past `RATE_LOGIN_IP_PER_MIN` requests from one IP. |
 | `POST reset/confirm`   | none              | `{token, new_password}` → `204`: sets the password, confirms the address, revokes every session, and uses up the account's other email links, all or nothing. The link stays usable after an error such as `503 busy`. |
-| `POST pair`            | `pair`            | `201 {grant, expires_ms}`: a single-use pairing code. The code gives a full device session that never expires, even from an agent token that does: grant `pair` only to what you'd trust as a device. |
-| `POST pair/redeem`     | none              | `{grant, device_name}` → a device session, as `login` gives. `400 grant_invalid`, `400 name_invalid`. |
+| `POST pair`            | device            | `201 {id, expires_ms}`: starts linking a new device, which gets a full device session. The two devices exchange one message each, end-to-end encrypted with the secret in the setup code, which the server never has. |
+| `POST pair/status`     | device            | `{id}` → `{state, message}`: `open`, `joined` (with the new device's message), `approved`, `linked`, `denied`, `key_changed` or `expired`. Only for the device that started it, like the next two. |
+| `POST pair/approve`    | device            | `{id, message, device_name, client_id}` → `204`. `404 pairing_gone`, `409 key_changed`. |
+| `POST pair/deny`       | device            | `{id}` → `204`, `409 pairing_approved`. |
+| `POST pair/join`       | none              | `{id, message}` → `{wait_token}`, for the first device that asks. `404 pairing_gone`, `409 pairing_used`. |
+| `POST pair/wait`       | none              | `{wait_token}` → `{state}`; once `linked`, also `{uid, client_id, key_format, message}`, and the wait token is the new device's session token. |
 | `POST rotate/begin`    | device + password | `{password}` → `{pending_client_id}`: starts a key rotation; the old id is write-blocked. |
 | `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged (by the hourly sweep if that fails or the server stops first). |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
@@ -199,7 +203,7 @@ never used. `502 billing_unavailable` when Stripe can't be reached.
 "device + password": a device session (an agent token gets `403 device_required`) and the
 account's password (`401 wrong_password`). Names (`device_name`, token `name`) are trimmed and
 1 to 100 characters, else `400 name_invalid`. Token scopes: `sync`, `account:read`, `devices:write`,
-`tokens:write`, `pair`; a device session has them all.
+`tokens:write`; a device session has them all.
 
 ### Push registration
 

@@ -2,8 +2,8 @@
 # Host-side driver for the on-device integration tests.
 #   tool/e2e.sh <scenario>
 # Needs: a running emulator/device (DEVICE, default emulator-5554), cargo and
-# flutter on PATH, and a velvet-server on 127.0.0.1:8080 (the emulator sees it
-# as 10.0.2.2:8080) open to signups, with the rate limits raised:
+# flutter on PATH, and a velvet-server on 127.0.0.1:8080 (the script gives the
+# emulator the same address) open to signups, with the rate limits raised:
 #   LISTEN=127.0.0.1:8080 DATA_DIR=<dir> WEB_URL=http://web.test SIGNUP=open \
 #   RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 \
 #   RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 \
@@ -49,7 +49,9 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 DEVICE="${DEVICE:-emulator-5554}"
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:8080}"
-PHONE_URL="${PHONE_URL:-http://10.0.2.2:8080}"
+# The phone reaches this PC's ports 8080 and 8190 at its own (`adb reverse`): a
+# setup code names one server address, for both devices.
+PHONE_URL="${PHONE_URL:-$SERVER_URL}"
 # Debug builds (flutter test, and instant_sync's APK) are app.velvettasks.debug,
 # profile builds (perf) app.velvettasks.profile: see android/app/build.gradle.kts.
 APP_ID=app.velvettasks.debug
@@ -97,7 +99,7 @@ new_dir() {
 }
 # Stop the second server before removing its data dir: on Windows its open
 # database can't be deleted, and a failed rm must not end the trap early.
-trap '{ ! declare -F instant_sync_cleanup > /dev/null || instant_sync_cleanup; } 2> /dev/null || true; { [ -z "${SERVER2_PID:-}" ] || { kill "$SERVER2_PID"; wait "$SERVER2_PID"; }; } 2> /dev/null || true; rm -rf "$CLI_DIR" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"} 2> /dev/null || true; [ -z "${TZ_RESTORE:-}" ] || "$ADB" -s "$DEVICE" shell cmd alarm set-timezone "$TZ_RESTORE" > /dev/null 2>&1 || true' EXIT
+trap '{ ! declare -F instant_sync_cleanup > /dev/null || instant_sync_cleanup; } 2> /dev/null || true; { [ -z "${SERVER2_PID:-}" ] || { kill "$SERVER2_PID"; wait "$SERVER2_PID"; }; } 2> /dev/null || true; kill ${PAIR_PIDS[@]+"${PAIR_PIDS[@]}"} 2> /dev/null || true; rm -rf "$CLI_DIR" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"} 2> /dev/null || true; [ -z "${TZ_RESTORE:-}" ] || "$ADB" -s "$DEVICE" shell cmd alarm set-timezone "$TZ_RESTORE" > /dev/null 2>&1 || true' EXIT
 
 uuid() {
   cat /proc/sys/kernel/random/uuid 2> /dev/null ||
@@ -140,63 +142,59 @@ new_account() {
   remember_cli
 }
 
-# A setup code from the CLI at CLI_DATA (`velvet pair`), for its server as the
-# host reaches it: HOST_CODE.
-host_code() {
-  HOST_CODE="$(cli --json pair | json_field code)"
-  [ -n "$HOST_CODE" ] || fail "velvet pair gave no code"
+# A setup code from the CLI at CLI_DATA (`velvet pair`): HOST_CODE. The CLI goes
+# on in the background, and gets the number to choose once it is in
+# $PAIR_DIR/number, or, with "phone", once the phone left it in e2e-number.
+PAIR_PIDS=()
+host_code() { # [phone]
+  local from="${1:-}" dir
+  new_dir
+  dir="$NEW_DIR"
+  PAIR_DIR="$dir"
+  { for _ in $(seq 900); do
+      [ "$from" != phone ] || adb_ shell run-as "$APP_ID" cat files/e2e-number 2> /dev/null |
+        tr -d '\r' | grep -E '^[0-9]+$' > "$dir/number" || true
+      [ ! -s "$dir/number" ] || { cat "$dir/number"; break; }
+      sleep 1
+    done; } | cli --json pair > "$dir/out" 2> "$dir/err" &
+  PAIR_PIDS+=("$!")
+  for _ in $(seq 60); do
+    HOST_CODE="$(sed -n -E 's/.*"code":"([^"]*)".*/\1/p' "$dir/out")"
+    [ -z "$HOST_CODE" ] || break
+    sleep 0.5
+  done
+  [ -n "$HOST_CODE" ] || { cat "$dir/err" >&2; fail "velvet pair gave no code"; }
   secret "$HOST_CODE"
 }
-# encodeURIComponent, as velvet-core's pairing.rs writes the code's server.
-url_encode() {
-  local s="$1" out='' c i
-  for ((i = 0; i < ${#s}; i++)); do
-    c="${s:i:1}"
-    case "$c" in
-      [A-Za-z0-9._~*\'\(\)!-]) out+="$c" ;;
-      *) out+="$(printf '%%%02X' "'$c")" ;;
-    esac
-  done
-  printf '%s' "$out"
-}
-url_decode() { printf '%b' "${1//%/\\x}"; }
-# Prints the code $1 with its server moved from $2 to $3 (the server
-# parameter decoded, swapped, encoded again).
-code_for() {
-  local code="$1" from="$2" to="$3" head rest v
-  head="${code%%\?*}?"
-  rest="${code#*\?}"
-  case "$rest" in server=*) ;; *) fail "the code does not start with its server" ;; esac
-  v="${rest#server=}"
-  rest="${v#*&}"
-  v="$(url_decode "${v%%&*}")"
-  case "$v" in "$from"*) ;; *) fail "the code's server is not $from" ;; esac
-  printf '%s' "${head}server=$(url_encode "$to${v#"$from"}")&$rest"
-}
-# A setup code for the phone, its server as the phone reaches it: PHONE_CODE.
+# A setup code for the phone: PHONE_CODE.
 phone_code() {
-  host_code
-  PHONE_CODE="$(code_for "$HOST_CODE" "$SERVER_URL" "$PHONE_URL")"
-  [ -n "$PHONE_CODE" ] || fail "couldn't move the code to $PHONE_URL"
-  secret "$PHONE_CODE"
+  adb_ shell run-as "$APP_ID" rm -f files/e2e-number > /dev/null 2>&1 || true
+  host_code phone
+  PHONE_CODE="$HOST_CODE"
 }
-# The setup code the phone left in e2e-code, for the host's server $1 (the
-# phone's is $2): PHONE_LEFT.
-code_from_phone() { # <host server> <phone server>
-  local c
-  c="$(adb_ shell run-as "$APP_ID" cat files/e2e-code | tr -d '\r\n')"
-  [ -n "$c" ] || fail "the phone left no setup code"
-  secret "$c"
-  PHONE_LEFT="$(code_for "$c" "$2" "$1")"
-  [ -n "$PHONE_LEFT" ] || fail "couldn't move the phone's code to $1"
+# The setup code the phone left in e2e-code: PHONE_LEFT.
+code_from_phone() {
+  PHONE_LEFT="$(adb_ shell run-as "$APP_ID" cat files/e2e-code | tr -d '\r\n')"
+  [ -n "$PHONE_LEFT" ] || fail "the phone left no setup code"
   secret "$PHONE_LEFT"
 }
-# Signs a new CLI data dir (CLI_DATA) in with the setup code $1.
-cli_join() {
+# Signs a new CLI data dir (CLI_DATA) in with the setup code $1, whose device
+# gets the number: the phone ("phone"), else the last host_code's CLI.
+cli_join() { # <code> [phone]
+  local n= pid
   new_dir
   CLI_DATA="$NEW_DIR"
-  printf '%s\n' "$1" | cli join - > /dev/null 2> "$CLI_DIR/join.err" ||
-    { cat "$CLI_DIR/join.err" >&2; fail "velvet join failed"; }
+  : > "$CLI_DIR/join.err"
+  printf '%s\n' "$1" | cli join - > /dev/null 2> "$CLI_DIR/join.err" &
+  pid=$!
+  for _ in $(seq 60); do
+    n="$(sed -n -E 's/.*Choose ([0-9]+) on.*/\1/p' "$CLI_DIR/join.err")"
+    [ -z "$n" ] || break
+    sleep 0.5
+  done
+  [ -n "$n" ] || { cat "$CLI_DIR/join.err" >&2; fail "velvet join showed no number"; }
+  if [ "${2:-}" = phone ]; then host_signal NUMBER "$n"; else echo "$n" > "$PAIR_DIR/number"; fi
+  wait "$pid" || { cat "$CLI_DIR/join.err" >&2; fail "velvet join failed"; }
   remember_cli
 }
 # A second, empty CLI replica of the current account, joined with a code
@@ -235,6 +233,9 @@ check_logcat() {
 # Start the app from a clean store, and the device log from empty.
 "$ADB" -s "$DEVICE" shell pm clear "$APP_ID" > /dev/null 2>&1 || true
 "$ADB" -s "$DEVICE" logcat -c > /dev/null 2>&1 || true
+for port in 8080 8190; do
+  "$ADB" -s "$DEVICE" reverse "tcp:$port" "tcp:$port" > /dev/null
+done
 
 # The script's own stderr, for progress lines that must reach the console
 # (and the CI test.log) at once even when a test's output goes to a file.
@@ -779,8 +780,8 @@ case "$SCENARIO" in
     run_test sync_test.dart "create_join_local_modes: create" > "$LOG" 2>&1 &
     TEST=$!
     wait_marker "$LOG" E2E-CODE-READY
-    code_from_phone "$SERVER_URL" "$PHONE_URL"
-    cli_join "$PHONE_LEFT"
+    code_from_phone
+    cli_join "$PHONE_LEFT" phone
     host_signal JOINED
     wait "$TEST" || { cat "$LOG" >&2; fail "create_join_local_modes: create"; }
     grep -q "Phone local" <<< "$(cli show)" || fail "create: 'Phone local' not on the server"
@@ -878,7 +879,7 @@ case "$SCENARIO" in
     # The host runs its own server (8190) so the one on 8080 stays up.
     start_server2
     SERVER_URL=http://127.0.0.1:8190
-    PHONE_URL=http://10.0.2.2:8190
+    PHONE_URL=http://127.0.0.1:8190
     new_account "$SERVER_URL"
     cli add "Offline base" > /dev/null
     cli sync > /dev/null
@@ -906,12 +907,12 @@ case "$SCENARIO" in
     cli sync > /dev/null
     PHONE_EMAIL="$(new_email)"
     LOG="$CLI_DIR/server.log"
-    EXTRA_DEFINES=(--dart-define=SERVER2=http://10.0.2.2:8190)
+    EXTRA_DEFINES=(--dart-define=SERVER2=http://127.0.0.1:8190)
     run_test sync_test.dart server_upload_and_switch > "$LOG" 2>&1 &
     TEST=$!
     wait_marker "$LOG" E2E-PHONE-UPLOADED
-    code_from_phone http://127.0.0.1:8190 http://10.0.2.2:8190
-    cli_join "$PHONE_LEFT"
+    code_from_phone
+    cli_join "$PHONE_LEFT" phone
     grep -q "Phone A" <<< "$(cli show)" || { cli show >&2; fail "'Phone A' is not on the new server"; }
     grep -q "CLI base" <<< "$(cli show)" || { cli show >&2; fail "'CLI base' is not on the new server"; }
     cli add "CLI on new" > /dev/null
@@ -961,7 +962,7 @@ case "$SCENARIO" in
     S2_ENV=(ALLOW_HTTP_ENDPOINTS=true ENDPOINT_HOSTS=127.0.0.1 LOG_LEVEL=debug)
     start_server2
     SERVER_URL=http://127.0.0.1:8190
-    PHONE_URL=http://10.0.2.2:8190
+    PHONE_URL=http://127.0.0.1:8190
     new_account "$SERVER_URL"
     ntfy_start
     ntfy_phone

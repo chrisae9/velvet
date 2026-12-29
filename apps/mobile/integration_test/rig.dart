@@ -111,14 +111,14 @@ class Rig {
   }
 
   /// Signs in with a setup [code] as the Sign in screen does
-  /// (`SignIn.redeemCode`), answering each step: the words are saved,
+  /// (the host chooses the number), answering each step: the words are saved,
   /// [choice] answers a question, [otherAccount] answers "this device has
   /// tasks from another account", an upload step uploads.
   Future<DoneStep> signInWithCode(
     String code, {
     SignInChoice? choice,
     SignInChoice? otherAccount,
-  }) => _signIn(() => signIn.redeemCode(code), choice, otherAccount);
+  }) => _signIn(() => redeemForE2e(signIn, code), choice, otherAccount);
 
   /// Signs up on [on] (default [server]), likewise.
   Future<DoneStep> signUp(

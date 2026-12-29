@@ -1,12 +1,14 @@
-//! The account API, key forms, pairing codes and the strength meter, plus
+//! The account API, key forms, linking devices and the strength meter, plus
 //! the session config every session op takes. Errors come from the core's
-//! `VelvetError` and carry no token, key, password or pairing code.
+//! `VelvetError` and carry no token, key, password or setup code.
 
 use super::engine::on_own_thread;
 use super::types::*;
-use velvet_core::account::{AccountApi, ReqwestHttp, TokenExpiry};
+use futures::lock::Mutex;
+use velvet_core::account::{AccountApi, Http, HttpRequest, HttpResponse, ReqwestHttp, TokenExpiry};
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_raw};
-use velvet_core::pairing::PairCode;
+use velvet_core::link_device::{Joiner, Linker};
+use velvet_core::linking::{LinkCode, Linked};
 use velvet_core::sync::{ServerUrl, Session, SyncConfig, session_url};
 
 /// A [`SessionConfigDto`], checked. Rust only.
@@ -86,16 +88,6 @@ pub async fn login(
             .into())
     })
     .await
-}
-
-/// A session from a pairing code's grant.
-pub async fn redeem(
-    server: String,
-    grant: String,
-    device_name: String,
-) -> BridgeResult<SignedInDto> {
-    let api = server_api(&server)?;
-    on_own_thread(move || async move { Ok(api.redeem(&grant, &device_name).await?.into()) }).await
 }
 
 /// Revokes the session `token`.
@@ -220,11 +212,137 @@ pub async fn reset_request(server: String, email: String) -> BridgeResult<()> {
     on_own_thread(move || async move { Ok(api.reset_request(&email).await?) }).await
 }
 
-/// A single-use pairing grant for setting up another device.
-pub async fn pair(server: String, token: String) -> BridgeResult<GrantDto> {
-    let api = server_api(&server)?;
+type Held<T> = std::sync::Mutex<Option<(String, std::sync::Arc<Mutex<T>>)>>;
+
+/// The device being linked from here, and this device being linked, by their
+/// setup code: the latest one of each.
+static LINKER: Held<Linker<OneCallHttp>> = std::sync::Mutex::new(None);
+static JOINER: Held<Joiner<OneCallHttp>> = std::sync::Mutex::new(None);
+
+fn hold<T>(held: &Held<T>, code: &str, t: T) {
+    let new = Some((code.to_string(), std::sync::Arc::new(Mutex::new(t))));
+    *held.lock().unwrap_or_else(|e| e.into_inner()) = new;
+}
+
+fn held<T>(held: &Held<T>, code: &str) -> BridgeResult<std::sync::Arc<Mutex<T>>> {
+    match &*held.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some((c, t)) if c == code => Ok(t.clone()),
+        _ => Err(invalid("This setup code has expired. Make a new one.")),
+    }
+}
+
+/// Its secrets go once it is over.
+fn forget<T>(held: &Held<T>, code: &str) {
+    let mut now = held.lock().unwrap_or_else(|e| e.into_inner());
+    if now.as_ref().is_some_and(|(c, _)| c == code) {
+        *now = None;
+    }
+}
+
+/// A client for each request: each bridge call runs on a runtime of its own,
+/// which a client that lives longer would outlast.
+#[derive(Clone)]
+#[flutter_rust_bridge::frb(ignore)]
+struct OneCallHttp;
+
+impl Http for OneCallHttp {
+    fn call<'a, 'b>(
+        &'a self,
+        req: HttpRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = velvet_core::Result<HttpResponse>> + 'b>>
+    where
+        'a: 'b,
+        Self: 'b,
+    {
+        Box::pin(async move { ReqwestHttp::new()?.call(req).await })
+    }
+}
+
+fn one_call_api(server: ServerUrl) -> AccountApi<OneCallHttp> {
+    AccountApi::new(server, OneCallHttp)
+}
+
+/// Starts linking another device: the setup code. It ends the one before.
+pub async fn link_start(server: String, token: String) -> BridgeResult<String> {
+    let api = one_call_api(ServerUrl::parse(&server)?);
     let s = session(token)?;
-    on_own_thread(move || async move { Ok(api.pair(&s).await?.into()) }).await
+    on_own_thread(move || async move {
+        let linker = Linker::start(api, s).await?;
+        let code = linker.code();
+        hold(&LINKER, &code, linker);
+        Ok(code)
+    })
+    .await
+}
+
+/// How far the setup code `code` got; an error ends it.
+pub async fn link_poll(code: String) -> BridgeResult<LinkStateDto> {
+    let l = held(&LINKER, &code)?;
+    on_own_thread(move || async move {
+        let state = l.lock().await.poll().await?.into();
+        if state == LinkStateDto::Linked {
+            forget(&LINKER, &code);
+        }
+        Ok(state)
+    })
+    .await
+}
+
+/// The number the person chose; the wrong one ends the pairing. The new
+/// device gets `cfg`'s key.
+pub async fn link_choose(
+    code: String,
+    number: u8,
+    cfg: SessionConfigDto,
+    email: String,
+) -> BridgeResult<()> {
+    let l = held(&LINKER, &code)?;
+    let linked = Linked {
+        key: parse_raw(&cfg.key)?,
+        key_format: KeyFormat::from_u8(cfg.key_format)?,
+        client_id: parse_uuid(&cfg.client_id)?,
+        email,
+    };
+    on_own_thread(move || async move { Ok(l.lock().await.choose(number, &linked).await?) }).await
+}
+
+pub async fn link_deny(code: String) -> BridgeResult<()> {
+    let l = held(&LINKER, &code)?;
+    forget(&LINKER, &code);
+    on_own_thread(move || async move { Ok(l.lock().await.deny().await?) }).await
+}
+
+/// Links this device with another's setup code: the number to choose there.
+pub async fn join_start(code: String, device_name: String) -> BridgeResult<JoiningDto> {
+    let parsed = LinkCode::parse(&code)?;
+    on_own_thread(move || async move {
+        let api = one_call_api(parsed.server());
+        let joiner = Joiner::start(api, &parsed, &device_name).await?;
+        let to_show = JoiningDto {
+            server: joiner.server().as_str().to_string(),
+            number: joiner.number(),
+        };
+        hold(&JOINER, &code, joiner);
+        Ok(to_show)
+    })
+    .await
+}
+
+/// `None` until the other device agreed; then the session and the key, once.
+pub async fn join_poll(code: String) -> BridgeResult<Option<LinkedDto>> {
+    let j = held(&JOINER, &code)?;
+    on_own_thread(move || async move {
+        let got = j.lock().await.poll().await?;
+        if got.is_some() {
+            forget(&JOINER, &code);
+        }
+        Ok(got.map(|(signed, linked)| LinkedDto {
+            signed: signed.into(),
+            key: linked.key.to_raw(),
+            email: linked.email,
+        }))
+    })
+    .await
 }
 
 /// Drops a pending rotation.
@@ -277,26 +395,6 @@ pub fn parse_key(text: String) -> BridgeResult<ParsedKeyDto> {
     Ok(ParsedKeyDto {
         key: p.key.to_raw(),
     })
-}
-
-/// A `velvettasks://pair` code.
-#[flutter_rust_bridge::frb(sync)]
-pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
-    Ok(match PairCode::parse(&text)? {
-        PairCode::Pair { server, grant, key } => PairCodeDto::Pair {
-            server: server.as_str().to_string(),
-            grant,
-            key: key.to_raw(),
-        },
-    })
-}
-
-/// A `velvettasks://pair` code for `grant` and the raw key `key`.
-#[flutter_rust_bridge::frb(sync)]
-pub fn pair_link(server: String, grant: String, key: String) -> BridgeResult<String> {
-    let server = ServerUrl::parse(&server)?;
-    let key = parse_raw(&key)?;
-    Ok(PairCode::pair_link(&server, &grant, &key))
 }
 
 /// Taskwarrior's settings for the agent token `token` and the raw key `key`.
@@ -374,39 +472,10 @@ mod tests {
             parse_key(format!("{raw}=")).unwrap(),
             ParsedKeyDto { key: raw.clone() }
         );
-        // A pairing code is refused with the core's message.
-        let code = pair_link("https://tasks.example.test".into(), "g".into(), raw).unwrap();
-        let e = parse_key(code).unwrap_err();
+        // A setup code is refused with the core's message.
+        let e = parse_key("velvettasks://pair?v=2".into()).unwrap_err();
         assert_eq!(e.kind, "invalid_input");
-        assert!(e.message.contains("this is a pairing code"), "{e}");
-    }
-
-    #[test]
-    fn pair_code_round_trip() {
-        let raw = new_key();
-        let link = pair_link(
-            "https://tasks.example.test/sync/".into(),
-            "grant_abc".into(),
-            raw.clone(),
-        )
-        .unwrap();
-        let want = PairCodeDto::Pair {
-            server: "https://tasks.example.test/sync".into(),
-            grant: "grant_abc".into(),
-            key: raw.clone(),
-        };
-        assert_eq!(parse_pair_code(link.clone()).unwrap(), want);
-        let upper = link.replacen("velvettasks://pair", "VELVETTASKS://PAIR", 1);
-        assert_eq!(parse_pair_code(upper).unwrap(), want);
-        // Any other kind of link is an invalid code.
-        let join = "velvettasks://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
-        let e = parse_pair_code(join).unwrap_err();
-        assert_eq!(e.kind, "invalid_input");
-        assert_eq!(e.message, "invalid pairing code: unknown kind of link");
-        assert_eq!(
-            parse_pair_code("nope".into()).unwrap_err().kind,
-            "invalid_input"
-        );
+        assert!(e.message.contains("this is a setup code"), "{e}");
     }
 
     #[test]
@@ -463,11 +532,6 @@ mod tests {
             key_format: 2,
         };
         assert!(!format!("{s:?}").contains(&c.token));
-        let g = GrantDto {
-            grant: "grant-secret-xyz".into(),
-            expires_ms: 1,
-        };
-        assert!(!format!("{g:?}").contains("grant-secret-xyz"));
         let p = PendingKeyDto {
             client_id: c.client_id.clone(),
             old_client_id: c.client_id.clone(),
@@ -479,12 +543,13 @@ mod tests {
             id: 1,
         };
         assert!(!format!("{t:?}").contains(&c.token));
-        let code = parse_pair_code(
-            pair_link(c.server.clone(), "grant-secret-xyz".into(), c.key.clone()).unwrap(),
-        )
-        .unwrap();
-        let shown = format!("{code:?}");
-        assert!(!shown.contains("grant-secret-xyz") && !shown.contains(&c.key));
+        let l = LinkedDto {
+            signed: s,
+            key: c.key.clone(),
+            email: "a@b.test".into(),
+        };
+        let shown = format!("{l:?}");
+        assert!(!shown.contains(&c.token) && !shown.contains(&c.key));
         let parsed = parse_key(c.key.clone()).unwrap();
         assert!(!format!("{parsed:?}").contains(&c.key));
         // A pending key converts to the core's and back.
