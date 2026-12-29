@@ -386,6 +386,7 @@ jobs:
           context: .
           file: deploy/web/Dockerfile
           push: true
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VELVET_COMMIT=${{ github.sha }}
@@ -458,6 +459,36 @@ jobs:
       - name: Container log
         if: always()
         run: docker logs velvet-server || true
+      # The ARM image, emulated: it starts and opens its databases.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Build the ARM image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/server/Dockerfile
+          platforms: linux/arm64
+          load: true
+          push: false
+          tags: velvet-server:ci-arm64
+          cache-from: type=gha,scope=velvet-server-arm64
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=velvet-server-arm64' || '' }}
+      - name: Smoke test the ARM image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect -f '{{.Architecture}}' velvet-server:ci-arm64)" = arm64
+          docker run -d --platform linux/arm64 --name velvet-server-arm64 -p 8081:8080 -e PREFIX=/sync -e WEB_URL=http://localhost velvet-server:ci-arm64
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8081/healthz > /dev/null 2>&1 && break
+            sleep 1
+          done
+          docker logs velvet-server-arm64
+          test "$(curl -s http://127.0.0.1:8081/healthz)" = ok
+          curl -fsS http://127.0.0.1:8081/sync/ | grep -q '^Velvet server v'
+          docker exec velvet-server-arm64 /usr/local/bin/velvet-server admin list | grep -q '^EMAIL'
+          docker rm -f velvet-server-arm64
       # A real Taskwarrior 3.6 against this image: what Velvet writes `task`
       # reads, and the other way round (tool/taskwarrior/roundtrip.sh). Needs
       # no secrets: the account is throwaway, on a server in the job. Tags skip
@@ -510,9 +541,12 @@ jobs:
           context: .
           file: deploy/server/Dockerfile
           push: true
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=velvet-server
+          cache-from: |
+            type=gha,scope=velvet-server
+            type=gha,scope=velvet-server-arm64
 
   # The Android app: bindings, analysis, unit and widget tests.
   mobile:
