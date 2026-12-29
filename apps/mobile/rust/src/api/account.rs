@@ -100,10 +100,12 @@ pub async fn logout(server: String, token: String) -> BridgeResult<()> {
     on_own_thread(move || async move { Ok(api.logout(&s).await?) }).await
 }
 
-pub async fn me(server: String, token: String) -> BridgeResult<MeDto> {
+/// `tz`: the zone the subscription's dates are said in.
+pub async fn me(server: String, token: String, tz: String) -> BridgeResult<MeDto> {
+    let tz = parse_tz(&tz)?;
     let api = server_api(&server)?;
     let s = session(token)?;
-    on_own_thread(move || async move { Ok(api.me(&s).await?.into()) }).await
+    on_own_thread(move || async move { Ok(MeDto::new(api.me(&s).await?, tz)) }).await
 }
 
 /// The account's sessions: devices and agent tokens.

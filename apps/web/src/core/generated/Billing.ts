@@ -36,4 +36,8 @@ delete_warning: string | null,
 /**
  * The refund policy's address.
  */
-refund_policy: string | null, };
+refund_policy: string | null, 
+/**
+ * The web page to subscribe and to manage the subscription.
+ */
+page: string | null, };

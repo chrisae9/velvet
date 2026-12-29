@@ -867,11 +867,13 @@ fn wire__crate__api__account__me_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_server = <String>::sse_decode(&mut deserializer);
             let api_token = <String>::sse_decode(&mut deserializer);
+            let api_tz = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::types::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::account::me(api_server, api_token).await?;
+                        let output_ok =
+                            crate::api::account::me(api_server, api_token, api_tz).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3193,12 +3195,15 @@ impl SseDecode for crate::api::types::MeDto {
         let mut var_uid = <Option<String>>::sse_decode(deserializer);
         let mut var_clientId = <String>::sse_decode(deserializer);
         let mut var_keyFormat = <u8>::sse_decode(deserializer);
+        let mut var_subscription =
+            <Option<crate::api::types::SubscriptionDto>>::sse_decode(deserializer);
         return crate::api::types::MeDto {
             email: var_email,
             email_verified: var_emailVerified,
             uid: var_uid,
             client_id: var_clientId,
             key_format: var_keyFormat,
+            subscription: var_subscription,
         };
     }
 }
@@ -3376,6 +3381,19 @@ impl SseDecode for Option<crate::api::types::RepeatRuleDto> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::types::RepeatRuleDto>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::types::SubscriptionDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::types::SubscriptionDto>::sse_decode(
+                deserializer,
+            ));
         } else {
             return None;
         }
@@ -3932,6 +3950,22 @@ impl SseDecode for crate::api::types::StrengthDto {
             score: var_score,
             warning: var_warning,
             suggestions: var_suggestions,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::SubscriptionDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_button = <Option<String>>::sse_decode(deserializer);
+        let mut var_page = <Option<String>>::sse_decode(deserializer);
+        let mut var_deleteWarning = <Option<String>>::sse_decode(deserializer);
+        return crate::api::types::SubscriptionDto {
+            text: var_text,
+            button: var_button,
+            page: var_page,
+            delete_warning: var_deleteWarning,
         };
     }
 }
@@ -4854,6 +4888,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::MeDto {
             self.uid.into_into_dart().into_dart(),
             self.client_id.into_into_dart().into_dart(),
             self.key_format.into_into_dart().into_dart(),
+            self.subscription.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5631,6 +5666,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::StrengthDto>
     for crate::api::types::StrengthDto
 {
     fn into_into_dart(self) -> crate::api::types::StrengthDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SubscriptionDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.text.into_into_dart().into_dart(),
+            self.button.into_into_dart().into_dart(),
+            self.page.into_into_dart().into_dart(),
+            self.delete_warning.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SubscriptionDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SubscriptionDto>
+    for crate::api::types::SubscriptionDto
+{
+    fn into_into_dart(self) -> crate::api::types::SubscriptionDto {
         self
     }
 }
@@ -6612,6 +6670,7 @@ impl SseEncode for crate::api::types::MeDto {
         <Option<String>>::sse_encode(self.uid, serializer);
         <String>::sse_encode(self.client_id, serializer);
         <u8>::sse_encode(self.key_format, serializer);
+        <Option<crate::api::types::SubscriptionDto>>::sse_encode(self.subscription, serializer);
     }
 }
 
@@ -6748,6 +6807,16 @@ impl SseEncode for Option<crate::api::types::RepeatRuleDto> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::types::RepeatRuleDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::types::SubscriptionDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::types::SubscriptionDto>::sse_encode(value, serializer);
         }
     }
 }
@@ -7201,6 +7270,16 @@ impl SseEncode for crate::api::types::StrengthDto {
         <u8>::sse_encode(self.score, serializer);
         <Option<String>>::sse_encode(self.warning, serializer);
         <Vec<String>>::sse_encode(self.suggestions, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SubscriptionDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.text, serializer);
+        <Option<String>>::sse_encode(self.button, serializer);
+        <Option<String>>::sse_encode(self.page, serializer);
+        <Option<String>>::sse_encode(self.delete_warning, serializer);
     }
 }
 

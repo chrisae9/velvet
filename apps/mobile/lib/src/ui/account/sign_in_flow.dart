@@ -27,6 +27,7 @@ import '../theme.dart';
 import 'code_entry.dart';
 import 'password_prompt.dart' show confirm;
 import 'strength_meter.dart';
+import 'subscription_panel.dart';
 import 'words_grid.dart';
 
 /// Which form the flow opens on.
@@ -122,6 +123,9 @@ class _SignInFlowState extends State<SignInFlow> {
   SignInStep? _step;
   bool _busy = false;
   String? _error;
+
+  /// The account that was refused for want of a subscription.
+  SubscriptionDto? _unsubscribed;
   _Forgot _forgot = _Forgot.idle;
 
   /// Bumped by every op, by Back and by dispose: an answer for an older one
@@ -236,6 +240,7 @@ class _SignInFlowState extends State<SignInFlow> {
     setState(() {
       _busy = true;
       _error = null;
+      _unsubscribed = null;
     });
     try {
       final next = await scope.accounts.signInOp(() => op(scope.signIn));
@@ -262,6 +267,7 @@ class _SignInFlowState extends State<SignInFlow> {
       if (ended) _cancelSignIn();
       setState(() {
         _error = signInErrorText(e);
+        _unsubscribed = e is NotSubscribed ? e.subscription : null;
         if (ended) _step = null;
       });
     } finally {
@@ -356,6 +362,8 @@ class _SignInFlowState extends State<SignInFlow> {
   List<Widget> _feedback(String busyText) => [
     if (_busy) BusyStatus(busyText),
     if (_error case final e?) InlineError(e),
+    if (_unsubscribed case final s?)
+      SubscriptionPanel(subscription: s, onReturn: () {}, showText: false),
   ];
 
   Widget _buttons(Widget primary, {String back = 'Back'}) => Padding(

@@ -1583,11 +1583,36 @@ pub struct MeDto {
     pub uid: Option<String>,
     pub client_id: String,
     pub key_format: u8,
+    /// Null on a server without subscriptions.
+    pub subscription: Option<SubscriptionDto>,
 }
 
-impl From<core::account::Me> for MeDto {
-    fn from(m: core::account::Me) -> Self {
+/// The account's subscription, in words.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubscriptionDto {
+    pub text: String,
+    /// The words on the button that opens `page`; both null when there is
+    /// nothing to do there.
+    pub button: Option<String>,
+    pub page: Option<String>,
+    /// What to say before the account is deleted.
+    pub delete_warning: Option<String>,
+}
+
+impl MeDto {
+    pub(crate) fn new(m: core::account::Me, tz: chrono_tz::Tz) -> Self {
+        let subscription = m.billing.map(|b| {
+            let s = core::subscription::summary(&b, chrono::Utc::now(), tz);
+            let (button, page) = s.open.map(|(b, p)| (b.to_string(), p)).unzip();
+            SubscriptionDto {
+                text: s.text,
+                button,
+                page,
+                delete_warning: b.delete_warning,
+            }
+        });
         MeDto {
+            subscription,
             email: m.email,
             email_verified: m.email_verified,
             uid: m.uid.map(|u| u.to_string()),

@@ -100,6 +100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SessionConfigDto dco_decode_box_autoadd_session_config_dto(dynamic raw);
 
   @protected
+  SubscriptionDto dco_decode_box_autoadd_subscription_dto(dynamic raw);
+
+  @protected
   TaskItemDto dco_decode_box_autoadd_task_item_dto(dynamic raw);
 
   @protected
@@ -271,6 +274,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatRuleDto? dco_decode_opt_box_autoadd_repeat_rule_dto(dynamic raw);
 
   @protected
+  SubscriptionDto? dco_decode_opt_box_autoadd_subscription_dto(dynamic raw);
+
+  @protected
   TaskItemDto? dco_decode_opt_box_autoadd_task_item_dto(dynamic raw);
 
   @protected
@@ -374,6 +380,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StrengthDto dco_decode_strength_dto(dynamic raw);
+
+  @protected
+  SubscriptionDto dco_decode_subscription_dto(dynamic raw);
 
   @protected
   SyncFailureDto dco_decode_sync_failure_dto(dynamic raw);
@@ -516,6 +525,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SessionConfigDto sse_decode_box_autoadd_session_config_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SubscriptionDto sse_decode_box_autoadd_subscription_dto(
     SseDeserializer deserializer,
   );
 
@@ -723,6 +737,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SubscriptionDto? sse_decode_opt_box_autoadd_subscription_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TaskItemDto? sse_decode_opt_box_autoadd_task_item_dto(
     SseDeserializer deserializer,
   );
@@ -832,6 +851,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StrengthDto sse_decode_strength_dto(SseDeserializer deserializer);
+
+  @protected
+  SubscriptionDto sse_decode_subscription_dto(SseDeserializer deserializer);
 
   @protected
   SyncFailureDto sse_decode_sync_failure_dto(SseDeserializer deserializer);
@@ -1014,6 +1036,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_session_config_dto(
     SessionConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_subscription_dto(
+    SubscriptionDto self,
     SseSerializer serializer,
   );
 
@@ -1273,6 +1301,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_subscription_dto(
+    SubscriptionDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_task_item_dto(
     TaskItemDto? self,
     SseSerializer serializer,
@@ -1421,6 +1455,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_strength_dto(StrengthDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_subscription_dto(
+    SubscriptionDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_sync_failure_dto(

@@ -19,6 +19,7 @@ import '../account/account_screen.dart' show ResendEmail, removeDeviceData;
 import '../account/key_panel.dart' show CancelRotation, rotationPending;
 import '../account/password_prompt.dart' show passwordErrorText;
 import '../account/sign_in_flow.dart';
+import '../account/subscription_panel.dart' show SubscriptionOffer;
 import '../common/inline_error.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
@@ -745,6 +746,8 @@ class _SyncSectionState extends State<SyncSection> {
       SyncStatus.emailUnconfirmed when account != null => ResendEmail(
         email: account.email,
       ),
+      SyncStatus.subscriptionRequired ||
+      SyncStatus.subscriptionLapsed => const SubscriptionOffer(),
       SyncStatus.rotationInProgress ||
       SyncStatus.rotationUnfinished => const CancelRotation(),
       _ => null,

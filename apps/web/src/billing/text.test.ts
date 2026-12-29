@@ -26,6 +26,7 @@ const billing = (b: Partial<Billing>): Billing => ({
   trial_used: true,
   delete_warning: null,
   refund_policy: null,
+  page: null,
   ...b,
 });
 

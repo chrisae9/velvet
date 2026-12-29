@@ -178,11 +178,12 @@ device, or a new `rotate/begin`, clears what it left.
 
 The `billing` routes are there only with billing on. Then `info` has `"billing": true`, and `me` has
 `"billing": {status, interval, free, ends, paid_until, trial_used, sync, sync_message, sync_off_on, delete_on,
-delete_warning, refund_policy}`, as Stripe last answered:
+delete_warning, refund_policy, page}`, as Stripe last answered:
 `status` is `none` or Stripe's own, and `paid_until` is in milliseconds. `sync` is `never`
 (no subscription yet), `on`, `read_only` or `off`, and `sync_message` the sentence to show for it. A
 refused sync answers `402 subscription_required` or `402 subscription_lapsed`. `delete_warning` is the
-sentence to show before the account is deleted (`null` for none). The server asks Stripe
+sentence to show before the account is deleted (`null` for none), and `page` the web page to subscribe
+and to manage the subscription. The server asks Stripe
 again when a webhook comes, once a day, and on `admin billing-refresh`; a webhook's own content is
 never used. `502 billing_unavailable` when Stripe can't be reached.
 

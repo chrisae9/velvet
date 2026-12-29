@@ -33,6 +33,7 @@ import 'change_password_screen.dart'
 import 'key_panel.dart';
 import 'pair_panel.dart';
 import 'password_prompt.dart';
+import 'subscription_panel.dart';
 import 'token_screen.dart' show scopesText, tokenExpiryText;
 
 /// The confirmation of removing this device's data; [pendingKey]: the device
@@ -325,13 +326,21 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _delete() async {
     final accounts = VelvetScope.of(context).accounts;
+    // Never without the subscription's warning because `me` hadn't answered.
+    if (_me == null && !_meUnconfirmed) {
+      setState(() => _error = null);
+      await _load();
+      if (!mounted || (_me == null && !_meUnconfirmed)) return;
+    }
+    final warning = _me?.subscription?.deleteWarning;
     _leaving = true;
     final ok = await showPasswordPrompt(
       context,
       title: 'Delete account?',
       message:
           "The server's copy of every task is deleted. This device keeps its "
-          'tasks, on this device only. Export them first if you want a copy.',
+          'tasks, on this device only. Export them first if you want a copy.'
+          '${warning == null ? '' : '\n\n$warning'}',
       confirmLabel: 'Delete account',
       destructive: true,
       extra: const ExportButton(),
@@ -397,6 +406,13 @@ class _AccountScreenState extends State<AccountScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ..._accountSection(context),
+            if (_me?.subscription case final s?) ...[
+              _Header('Subscription'),
+              SubscriptionPanel(
+                subscription: s,
+                onReturn: () => unawaited(_load()),
+              ),
+            ],
             ..._devicesSection(context),
             _Header('Encryption key'),
             // Keyed: the device rows above come and go (a replacement revokes

@@ -1,4 +1,5 @@
-// All that the app says about the subscription, in one place. The server has the rest (`billing/text.rs`): why sync is
+// All that the web app says about the subscription, in one place. The phone app and the command line have the core's
+// `subscription.rs`. The server has the rest (`billing/text.rs`): why sync is
 // paused, and what deleting the account means. Prices and numbers of days come from the server.
 import type { Billing } from "../core/generated/Billing";
 import type { Plan } from "../core/generated/Plan";

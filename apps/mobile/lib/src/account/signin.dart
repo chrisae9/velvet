@@ -320,6 +320,13 @@ int _keyFormat(int n) {
   throw VelvetException('corrupt', 'corrupt data: unknown key format $n');
 }
 
+/// The server refused the sign-in: the account needs a subscription.
+class NotSubscribed extends VelvetException {
+  NotSubscribed(this.subscription) : super('not_subscribed', subscription.text);
+
+  final SubscriptionDto subscription;
+}
+
 /// The sign-in: one for the app (a sign-in started replaces the one in
 /// progress and revokes its session). Every error it throws is a
 /// [VelvetException] with the core's kind (and code), or the error as the core
@@ -395,9 +402,25 @@ class SignIn {
       return step;
     } on _Stay catch (s) {
       throw s.error;
-    } on Object {
+    } on Object catch (e) {
+      // Asked before the session is dropped.
+      final refused = e is VelvetException && e.kind == 'not_subscribed'
+          ? await _notSubscribed(p)
+          : null;
       if (identical(_pending, p)) await _drop();
+      if (refused != null) throw refused;
       rethrow;
+    }
+  }
+
+  /// The refusal with the account's subscription, when the server tells.
+  Future<NotSubscribed?> _notSubscribed(_Pending p) async {
+    try {
+      final me = await engine.me(p.server, p.signed.token);
+      final s = me.subscription;
+      return s == null ? null : NotSubscribed(s);
+    } on Object {
+      return null;
     }
   }
 

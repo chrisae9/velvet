@@ -56,8 +56,16 @@ Future<SignedInDto> redeem({
 Future<void> logout({required String server, required String token}) =>
     RustLib.instance.api.crateApiAccountLogout(server: server, token: token);
 
-Future<MeDto> me({required String server, required String token}) =>
-    RustLib.instance.api.crateApiAccountMe(server: server, token: token);
+/// `tz`: the zone the subscription's dates are said in.
+Future<MeDto> me({
+  required String server,
+  required String token,
+  required String tz,
+}) => RustLib.instance.api.crateApiAccountMe(
+  server: server,
+  token: token,
+  tz: tz,
+);
 
 /// The account's sessions: devices and agent tokens.
 Future<List<SessionInfoDto>> sessions({

@@ -188,6 +188,9 @@ pub struct Billing {
     /// The refund policy's address.
     #[serde(default)]
     pub refund_policy: Option<String>,
+    /// The web page to subscribe and to manage the subscription.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
 /// `GET billing/plan`: what a server that sells sync asks for it.
