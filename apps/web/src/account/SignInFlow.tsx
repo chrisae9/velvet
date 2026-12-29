@@ -24,7 +24,9 @@ import { BUSY_TEXT, EngineError, LINK_POLL_MS, type JoinMode, type RequestBody, 
 import { changesReport } from "../engine/signin";
 import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
 import { openBilling } from "../app/hashRoute";
-import { ACTION } from "../billing/text";
+import { Agree, Country, isSold } from "../billing/Terms";
+import { ACTION, FREE, consentText, offerText } from "../billing/text";
+import type { Plan } from "../core/generated/Plan";
 import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
 import { Icon } from "../app/Icon";
@@ -32,7 +34,7 @@ import { ExportButton } from "../settings/ImportExport";
 import { CodeForm, needsCode } from "./CodeForm";
 import { LINK } from "./devices";
 import { ForgotPassword } from "./ForgotPassword";
-import { StrengthMeter, longEnough } from "./StrengthMeter";
+import { RepeatPassword, StrengthMeter, longEnough } from "./StrengthMeter";
 import { errorText } from "../lib/errorText";
 
 export const SAVE_WORDS = "Save these in your password manager. Without them, nobody can recover your tasks.";
@@ -92,8 +94,8 @@ type Props = {
   email?: string;
   /** An invite code (from a signup link): the invite field shows, filled in. */
   invite?: string | null;
-  /** The code of a free link: it lets a new person in where nobody else can sign up. */
-  freeCode?: string | null;
+  /** From a free link: the new account syncs for free, also where nobody else can sign up. */
+  free?: { code: string; plan: Plan } | null;
   /** The server can't be changed (signing in again to the account this device has). */
   fixedServer?: boolean;
   /** Signed in (or signed up, waiting for the address to be confirmed); `applied` as the `done` step's. */
@@ -109,12 +111,15 @@ type Waiting = Exclude<SignInStep, { step: "done" } | { step: "unconfirmed" }>;
  * question), until it is done. Nothing is stored until the worker says `done` (or `unconfirmed`). Back or
  * Cancel once a session exists calls `signInCancel`, and so does leaving (unmount).
  */
-export function SignInFlow({ start, server: initialServer, email: initialEmail, invite: initialInvite, freeCode = null, fixedServer = false, onDone, onBack }: Props) {
+export function SignInFlow({ start, server: initialServer, email: initialEmail, invite: initialInvite, free = null, fixedServer = false, onDone, onBack }: Props) {
   const engine = useEngine();
   const snack = useSnack();
   const [server, setServer] = useState(initialServer ?? ownSyncUrl(location.origin));
   const [email, setEmail] = useState(initialEmail ?? "");
   const [password, setPassword] = useState("");
+  const [repeated, setRepeated] = useState("");
+  const [country, setCountry] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [invite, setInvite] = useState(initialInvite ?? "");
   const [code, setCode] = useState("");
   const [info, setInfo] = useState<{ server: string; info: ServerInfo } | null>(null);
@@ -396,7 +401,10 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
 
   if (start === "create") {
     const showInvite = known?.signup === "invite" || (initialInvite ?? null) !== null;
-    const submit = () => void run({ op: "signup", server, email, password, invite: invite.trim() || freeCode });
+    const offer = free && offerText(free.plan, "month", "free", 0);
+    const link = free && offer && { code: free.code, consent: consentText(offer), country: free.plan.countries === null ? null : country };
+    const submit = () => void run({ op: "signup", server, email, password, invite: invite.trim() || null, free: link });
+    const ready = email.trim() !== "" && longEnough(password) && repeated === password && (free === null || (agreed && isSold(free.plan, country)));
     return (
       <Box component="form" noValidate onSubmit={(e) => {
           e.preventDefault();
@@ -405,17 +413,25 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
         <Typography component="h2" variant="subtitle1">
           Create account
         </Typography>
-        {serverField}
+        {free === null ? serverField : <Typography>{FREE}</Typography>}
         {emailField}
         {passwordField("new-password")}
         <StrengthMeter password={password} email={email} />
+        <RepeatPassword password={password} value={repeated} onChange={setRepeated} disabled={busy} />
+        {free && offer && (
+          <>
+            <Country plan={free.plan} value={country} onChange={setCountry} disabled={busy} />
+            <Agree offer={offer} plan={free.plan} checked={agreed} onChange={setAgreed} disabled={busy} />
+          </>
+        )}
         {showInvite && <TextField label="Invite code" value={invite} onChange={(e) => setInvite(e.target.value)} fullWidth size="small" disabled={busy} spellCheck={false} />}
         {status("Creating your account…")}
         {errorLine}
         {buttons(
-          <Button type="submit" variant="contained" disabled={!engine || busy || email.trim() === "" || !longEnough(password)}>
+          <Button type="submit" variant="contained" disabled={!engine || busy || !ready}>
             Create account
           </Button>,
+          free === null ? "Back" : "Sign in instead",
         )}
       </Box>
     );

@@ -5,7 +5,7 @@ import { useNow } from "../app/SyncStatus";
 import { localTz, relativeTime } from "../lib/dateLabels";
 import { useEngine } from "../state/EngineProvider";
 import { passwordErrorText } from "./PasswordPrompt";
-import { StrengthMeter, longEnough } from "./StrengthMeter";
+import { RepeatPassword, StrengthMeter, longEnough } from "./StrengthMeter";
 
 /** "Password changed. N other devices and tokens were signed out." */
 export function passwordChangedText(n: number): string {
@@ -37,6 +37,7 @@ function ChangePasswordForm({ email, onClose, onChanged }: { email: string; onCl
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [others, setOthers] = useState<SessionInfo[] | null>(null);
+  const [repeated, setRepeated] = useState("");
   const [kept, setKept] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +97,7 @@ function ChangePasswordForm({ email, onClose, onChanged }: { email: string; onCl
           <TextField label="Current password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} fullWidth size="small" autoFocus disabled={busy} />
           <TextField label="New password" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} fullWidth size="small" disabled={busy} />
           <StrengthMeter password={next} email={email} />
+          <RepeatPassword password={next} value={repeated} onChange={setRepeated} disabled={busy} />
           {others !== null && others.length > 0 && (
             <Box component="fieldset" sx={{ border: 0, p: 0, m: 0, display: "flex", flexDirection: "column" }}>
               <Typography component="legend" variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
@@ -116,7 +118,7 @@ function ChangePasswordForm({ email, onClose, onChanged }: { email: string; onCl
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" variant="contained" disabled={busy || others === null || current === "" || !longEnough(next)}>
+          <Button type="submit" variant="contained" disabled={busy || others === null || current === "" || !longEnough(next) || repeated !== next}>
             Change
           </Button>
         </DialogActions>

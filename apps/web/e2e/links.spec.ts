@@ -36,6 +36,7 @@ test("reset link sets a password", async ({ freshPage: page, sharedServer }) => 
     await openLink(other, hash);
     const next = "a different long password for the test";
     await other.getByLabel("New password", { exact: true }).fill(next);
+    await other.getByLabel("Repeat password").fill(next);
     await other.getByRole("button", { name: "Set password" }).click();
     await expect(other.getByText("Your password is set. Sign in with it on each device.")).toBeVisible();
     // The used token left the URL: a reload doesn't send it again ("invalid or has expired").
@@ -73,6 +74,7 @@ test("signup link prefills the invite", async ({ freshPage: page }) => {
     const email = newEmail();
     await page.getByRole("textbox", { name: "Email" }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await page.getByLabel("Repeat password").fill(TEST_PASSWORD);
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByRole("checkbox", { name: "I've saved them" }).check();
     await page.getByRole("button", { name: "Continue" }).click();
@@ -94,6 +96,7 @@ test("verify link confirms the address", async ({ freshPage: page }) => {
     const email = newEmail();
     await page.getByRole("textbox", { name: "Email" }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await page.getByLabel("Repeat password").fill(TEST_PASSWORD);
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByRole("checkbox", { name: "I've saved them" }).check();
     await page.getByRole("button", { name: "Continue" }).click();

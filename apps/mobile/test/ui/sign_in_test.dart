@@ -26,6 +26,7 @@ FakeEngineApi _engine() {
 final _server$ = find.byKey(const ValueKey('signin-server'));
 final _email = find.byKey(const ValueKey('signin-email'));
 final _password = find.byKey(const ValueKey('signin-password'));
+final _repeat = find.byKey(const ValueKey('repeat-password'));
 final _submit = find.byKey(const ValueKey('signin-submit'));
 final _keyField = find.byKey(const ValueKey('key-field'));
 final _codeField = find.byKey(const ValueKey('code-field'));
@@ -56,6 +57,9 @@ Future<void> _fill(
   if (server != null) await tester.enterText(_server$, server);
   await tester.enterText(_email, email);
   await tester.enterText(_password, password);
+  if (_repeat.evaluate().isNotEmpty) {
+    await tester.enterText(_repeat, password);
+  }
   await tester.pumpAndSettle();
 }
 
@@ -268,6 +272,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('At least 8 characters.'), findsNothing);
     expect(find.text('Strong'), findsOneWidget);
+    expect(_enabled(tester, _submit), isFalse);
+    // Not the same yet: said once the field is left.
+    final differ = find.text("The passwords don't match.");
+    await tester.enterText(_repeat, 'short1');
+    await tester.pumpAndSettle();
+    expect(differ, findsNothing);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(differ, findsOneWidget);
+    await tester.enterText(_repeat, 'short123');
+    await tester.pumpAndSettle();
+    expect(differ, findsNothing);
     expect(_enabled(tester, _submit), isTrue);
   });
 

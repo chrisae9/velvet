@@ -122,6 +122,7 @@ test("change password signs out the ticked sessions only", async ({ freshPage: a
     await change.getByLabel("Current password", { exact: true }).fill(TEST_PASSWORD);
     const next = NEW_PASSWORD;
     await change.getByLabel("New password", { exact: true }).fill(next);
+    await change.getByLabel("Repeat password").fill(next);
     await expect(change.getByRole("meter", { name: "Password strength" })).toBeVisible();
     // Every other session, ticked.
     const boxes = change.getByRole("checkbox");
@@ -362,6 +363,7 @@ test("wrong password in the prompt says so", async ({ freshPage: page }) => {
   const change = page.getByRole("dialog", { name: "Change password" });
   await change.getByLabel("Current password", { exact: true }).fill(WRONG_PASSWORD);
   await change.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
+  await change.getByLabel("Repeat password").fill(NEW_PASSWORD);
   await change.getByRole("button", { name: "Change", exact: true }).click();
   await expect(change.getByText("That password isn't right.")).toBeVisible();
 });

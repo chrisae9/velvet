@@ -404,7 +404,7 @@ impl Account {
         let url = crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid");
         let email = Account::email();
         let signed = Account::api(&url)
-            .signup(&email, TEST_PASSWORD, "test device", None)
+            .signup(&email, TEST_PASSWORD, "test device", None, None)
             .await
             .expect("sign up a test account");
         Account {

@@ -65,7 +65,7 @@ pub async fn signup(
     let api = server_api(&server)?;
     on_own_thread(move || async move {
         Ok(api
-            .signup(&email, &password, &device_name, invite.as_deref())
+            .signup(&email, &password, &device_name, invite.as_deref(), None)
             .await?
             .into())
     })

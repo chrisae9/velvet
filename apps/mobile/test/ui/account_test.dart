@@ -281,6 +281,10 @@ void main() {
       find.byKey(const ValueKey('new-password')),
       _password,
     );
+    await tester.enterText(
+      find.byKey(const ValueKey('repeat-password')),
+      _password,
+    );
     await tester.pumpAndSettle();
     await _tap(tester, change);
 
@@ -972,6 +976,10 @@ void main() {
       find.byKey(const ValueKey('new-password')),
       _password,
     );
+    await tester.enterText(
+      find.byKey(const ValueKey('repeat-password')),
+      _password,
+    );
     await tester.pumpAndSettle();
     await _tap(tester, find.widgetWithText(FilledButton, 'Change'));
 
@@ -1053,6 +1061,10 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('signin-email')), _email);
     await tester.enterText(
       find.byKey(const ValueKey('signin-password')),
+      _password,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('repeat-password')),
       _password,
     );
     await tester.pumpAndSettle();
