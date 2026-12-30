@@ -397,7 +397,7 @@ pub fn list_view(
             })
         })?;
     let subtasks = subtask_counts(index);
-    Ok(entry_view(index, &entry, &mt, &subtasks, today, now))
+    Ok(entry_view(index, &entry, &mt, &subtasks, true, today, now))
 }
 
 /// One view per given list, in synced list order; unknown keys are skipped.
@@ -413,7 +413,17 @@ pub fn all_tasks(
     entries(index)
         .iter()
         .filter(|e| wanted.contains(&e.norm))
-        .map(|e| entry_view(index, e, &mt, &subtasks, today, now))
+        .map(|e| entry_view(index, e, &mt, &subtasks, true, today, now))
+        .collect()
+}
+
+/// Every list's view in synced list order, without the completed tasks.
+pub fn open_lists(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<ListView> {
+    let mt = my_tasks_norm(index);
+    let subtasks = subtask_counts(index);
+    entries(index)
+        .iter()
+        .map(|e| entry_view(index, e, &mt, &subtasks, false, today, now))
         .collect()
 }
 
@@ -533,6 +543,7 @@ fn entry_view(
     entry: &Entry,
     mt: &str,
     subtasks: &HashMap<TaskId, u32>,
+    with_completed: bool,
     today: NaiveDate,
     now: DateTime<Utc>,
 ) -> ListView {
@@ -601,7 +612,7 @@ fn entry_view(
 
     let mut done: Vec<&TaskRecord> = in_list
         .into_iter()
-        .filter(|t| t.status == TaskStatus::Completed)
+        .filter(|t| with_completed && t.status == TaskStatus::Completed)
         .collect();
     done.sort_by(|a, b| {
         b.completed_at
@@ -1136,6 +1147,39 @@ mod tests {
         }
         // 1 parent + 5 surfaced; ok-child nested; deleted excluded; nothing lost
         assert_eq!(top.len(), 6);
+    }
+
+    /// Every list as [`list_view`] has it, but without its completed tasks.
+    #[test]
+    fn open_lists_leave_out_completed_tasks() {
+        let l = named("L");
+        let mut done = task(3, "done", l.clone());
+        done.status = TaskStatus::Completed;
+        done.completed_at = Some(ts(10));
+        let mut sub = task(2, "sub", l.clone());
+        sub.parent = Some(TaskId(u(1)));
+        let idx = build(
+            vec![
+                task(1, "top", l.clone()),
+                sub,
+                done,
+                task(4, "mine", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        let open = open_lists(&idx, td(), nn());
+        let keys: Vec<_> = lists(&idx, td(), nn()).into_iter().map(|l| l.key).collect();
+        assert_eq!(
+            open.iter().map(|v| v.list.key.clone()).collect::<Vec<_>>(),
+            keys
+        );
+        assert_eq!(list_view(&idx, &l, td(), nn()).unwrap().completed.len(), 1);
+        for v in open {
+            let mut want = list_view(&idx, &v.list.key, td(), nn()).unwrap();
+            want.completed.clear();
+            assert_eq!(v, want);
+        }
     }
 
     #[test]

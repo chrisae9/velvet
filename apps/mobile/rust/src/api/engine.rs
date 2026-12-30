@@ -139,6 +139,22 @@ pub fn agenda(today: String) -> BridgeResult<AgendaViewDto> {
     Ok(velvet_core::agenda::agenda(&e.snapshot(), today, chrono::Utc::now()).into())
 }
 
+/// What the home screen widgets show, from one state of the tasks. Not sync:
+/// the UI thread doesn't wait for it.
+pub async fn widget_views(today: String) -> BridgeResult<WidgetViewsDto> {
+    let today = parse_date(&today)?;
+    let index = engine()?.snapshot();
+    let now = chrono::Utc::now();
+    Ok(WidgetViewsDto {
+        starred: views::starred(&index, today, now).into(),
+        lists: views::open_lists(&index, today, now)
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        agenda: velvet_core::agenda::agenda(&index, today, now).into(),
+    })
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn task(id: String) -> BridgeResult<Option<TaskItemDto>> {
     let id = parse_task_id(&id)?;
