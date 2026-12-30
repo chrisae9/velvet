@@ -22,6 +22,7 @@ use velvet_core::join::JoinMode;
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key};
 use velvet_core::link_device::{Joiner, LinkState, Linker, POLL};
 use velvet_core::linking::{LinkCode, Linked};
+use velvet_core::min_app;
 use velvet_core::pairing::SCHEME;
 use velvet_core::problem::{SyncProblem, why_sync_failed};
 use velvet_core::repair::{Need, Repair};
@@ -41,6 +42,17 @@ const SIGNED_OUT: &str = "Signed out. Sign in again to keep syncing. Run `velvet
 const NO_ACCOUNT_READ: &str = "set VELVET_CLIENT_ID, or give the token the account:read scope";
 fn api(server: &ServerUrl) -> Result<AccountApi<ReqwestHttp>> {
     Ok(AccountApi::new(server.clone(), ReqwestHttp::new()?))
+}
+
+/// Fails when the server doesn't support this version any more. (A server that
+/// can't be asked doesn't stop anything here.)
+async fn not_too_old(api: &AccountApi<ReqwestHttp>) -> Result<()> {
+    let now = Utc::now().timestamp_millis();
+    let check = min_app::check(api, env!("CARGO_PKG_VERSION"), None, now, false).await?;
+    if check.too_old {
+        return Err(VelvetError::UpdateRequired.into());
+    }
+    Ok(())
 }
 
 /// `velvet CLI on <computer name>`, at most 100 characters.
@@ -309,6 +321,7 @@ pub async fn login(engine: &Engine, dir: &Path, json: bool, args: LoginArgs) -> 
     };
     let device = args.device_name.clone().unwrap_or_else(default_device_name);
     let api = api(&server)?;
+    not_too_old(&api).await?;
     let mut signed = api.login(&email, &password, &device, None).await;
     if let Err(VelvetError::Account { code, .. }) = &signed
         && code == "second_step_required"
@@ -874,6 +887,7 @@ async fn sync_now(
     if !s.from_env {
         files::write_server(dir, &s.server, s.checked)?;
     }
+    not_too_old(&api(&s.server)?).await?;
     let cfg = SyncConfig::session(&s.server, &s.session, s.client_id, &s.key, s.format, false);
     let with = cfg.clone();
     let result = match mode {
@@ -1314,6 +1328,7 @@ pub async fn join(
     };
     let server = code.server();
     let device = device_name.clone().unwrap_or_else(default_device_name);
+    not_too_old(&api(&server)?).await?;
     let mut joiner = Joiner::start(api(&server)?, &code, &device)
         .await
         .map_err(join_error)?;

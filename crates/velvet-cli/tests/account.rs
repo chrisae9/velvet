@@ -2434,9 +2434,16 @@ fn local_only_device_never_asks() {
     assert_eq!(server_titles(&b, &key), ["local"]);
 }
 
-/// A reverse proxy to `upstream` (a server URL) that drops `"uid"` from
-/// every JSON answer: a 0.5 server, for a test. Returns the proxy's URL.
+/// A 0.5 server, for a test: every JSON answer without `"uid"`.
 fn proxy_without_uid(upstream: &str) -> String {
+    proxy(upstream, |v| {
+        v.as_object_mut().is_some_and(|o| o.remove("uid").is_some())
+    })
+}
+
+/// A reverse proxy to `upstream` (a server URL) that sends every JSON answer
+/// through `edit` (whether it changed it). Returns the proxy's URL.
+fn proxy(upstream: &str, edit: fn(&mut serde_json::Value) -> bool) -> String {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     let up_host = host(upstream);
@@ -2506,12 +2513,10 @@ fn proxy_without_uid(upstream: &str) -> String {
                 let rhead = String::from_utf8_lossy(rhead).to_string();
                 let json_body = serde_json::from_slice::<serde_json::Value>(body)
                     .ok()
-                    .filter(|v| {
-                        v.get("uid").is_some() && !rhead.to_ascii_lowercase().contains("chunked")
-                    });
+                    .filter(|_| !rhead.to_ascii_lowercase().contains("chunked"))
+                    .and_then(|mut v| edit(&mut v).then_some(v));
                 let out = match json_body {
-                    Some(mut v) => {
-                        v.as_object_mut().unwrap().remove("uid");
+                    Some(v) => {
                         let body = serde_json::to_vec(&v).unwrap();
                         let mut h = String::new();
                         for l in rhead.trim_end().lines() {
@@ -2530,6 +2535,45 @@ fn proxy_without_uid(upstream: &str) -> String {
         }
     });
     url
+}
+
+/// A server that has dropped this version: nothing is sent to it, and the
+/// tasks stay. Once it supports it again, syncing goes on.
+#[test]
+fn a_version_the_server_dropped_does_not_sync() {
+    const UPDATE: &str = "Update Velvet to keep syncing";
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let newer = proxy(&srv.url, |v| match v.get_mut("min_app") {
+        Some(min) => {
+            *min = "999.0.0".into();
+            true
+        }
+        None => false,
+    });
+    let d = tempfile::tempdir().unwrap();
+    let d = d.path();
+    let a = new_account(&srv);
+    let out = login_ok(d, &srv.url, &a.email, &[""], &[]);
+    let key = parse_key(&words_in(&out.stdout)).unwrap().key;
+    ok(d, &["add", "kept"]);
+
+    let setting = d.join("server.url");
+    std::fs::write(&setting, format!("{newer}\n")).unwrap();
+    let err = fail(d, &["sync"]);
+    assert!(err.contains(UPDATE), "{err}");
+    assert!(server_titles(&a, &key).is_empty());
+    assert!(ok(d, &["show"]).contains("kept"));
+
+    let other = tempfile::tempdir().unwrap();
+    let out = login(other.path(), &newer, &a.email, &[&key.to_raw()], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains(UPDATE), "{}", out.all());
+
+    std::fs::write(&setting, format!("{}\n", srv.url)).unwrap();
+    ok(d, &["sync"]);
+    assert_eq!(server_titles(&a, &key), ["kept"]);
 }
 
 #[test]

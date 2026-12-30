@@ -1227,6 +1227,7 @@ async fn without_billing_nothing_shows() {
         keys(info),
         [
             "email_confirmation",
+            "min_app",
             "push",
             "signup",
             "smtp",

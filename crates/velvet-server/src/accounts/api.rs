@@ -518,6 +518,11 @@ pub(super) async fn device_session(
 
 // Handlers.
 
+/// The oldest app that works with this server; an older one doesn't sync until
+/// it is updated. Raise it only when an older app would do harm or fail: it
+/// stops the sync of everyone who hasn't updated.
+const MIN_APP: &str = "0.16.0";
+
 async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
     let mut info = json!({
         "signup": state.cfg.signup.as_str(),
@@ -526,6 +531,7 @@ async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
         "version": env!("CARGO_PKG_VERSION"),
         "push": true,
         "vapid_public_key": state.vapid.public_key_b64(),
+        "min_app": MIN_APP,
     });
     if state.billing.is_some() {
         info["billing"] = json!(true);
@@ -1076,6 +1082,15 @@ async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiRes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Above it, the apps released with this server couldn't sync.
+    #[test]
+    fn the_oldest_app_is_not_above_this_version() {
+        let numbers = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap()).collect() };
+        let min = numbers(MIN_APP);
+        assert_eq!(min.len(), 3);
+        assert!(min <= numbers(env!("CARGO_PKG_VERSION")));
+    }
 
     fn peer(ip: &str) -> Extensions {
         let mut ext = Extensions::new();
