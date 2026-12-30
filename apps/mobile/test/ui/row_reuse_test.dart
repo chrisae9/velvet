@@ -71,6 +71,17 @@ void main() {
   });
 
   test('tasks are the same only when every field is', () {
+    RepeatRuleDto rule({
+      FreqDto freq = FreqDto.weekly,
+      int interval = 1,
+      List<WeekdayDto>? weekdays,
+      RepeatEndDto end = const RepeatEndDto.never(),
+    }) => RepeatRuleDto(
+      freq: freq,
+      interval: interval,
+      weekdays: weekdays ?? [WeekdayDto.mon].toList(),
+      end: end,
+    );
     TaskItemDto t({
       String title = 'a',
       String details = '',
@@ -80,6 +91,8 @@ void main() {
       bool starred = false,
       bool completed = false,
       int? completedAt,
+      ListKeyDto list = const ListKeyDto.myTasks(),
+      RepeatRuleDto? repeat,
       WhenDto? next,
       String? repeatText,
       int? nag,
@@ -95,6 +108,8 @@ void main() {
       starred: starred,
       completed: completed,
       completedAt: completedAt,
+      list: list,
+      repeat: repeat,
       next: next,
       repeatText: repeatText,
       nag: nag,
@@ -102,8 +117,19 @@ void main() {
       tags: tags ?? ['x'].toList(),
     );
     expect(sameTask(t(), t()), isTrue);
+    expect(sameTask(t(repeat: rule()), t(repeat: rule())), isTrue);
+    for (final other in [
+      rule(freq: FreqDto.daily),
+      rule(interval: 2),
+      rule(weekdays: [WeekdayDto.tue]),
+      rule(end: const RepeatEndDto.after(3)),
+    ]) {
+      expect(sameTask(t(repeat: rule()), t(repeat: other)), isFalse);
+    }
     for (final other in [
       t(title: 'b'),
+      t(list: const ListKeyDto.named('L')),
+      t(repeat: rule()),
       t(details: 'd'),
       t(when: const WhenDto.allDay('2026-12-04')),
       t(overdue: true),
