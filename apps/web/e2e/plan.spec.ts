@@ -108,7 +108,7 @@ const go = (page: Page, hash: string) =>
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 async function liveIn(page: Page, country: string) {
-  await page.getByRole("combobox", { name: "Where do you live?" }).click();
+  await page.getByRole("combobox", { name: "Country of residence" }).click();
   await page.getByRole("option", { name: country }).click();
 }
 
@@ -123,7 +123,7 @@ test("from Settings to Stripe's page: the terms, the country, and the agreement"
   await expect(page.getByRole("heading", { name: "Sync your tasks across devices" })).toBeVisible();
   const pay = button(page, "Continue to payment");
   await expect(pay).toBeDisabled();
-  await liveIn(page, "Somewhere else");
+  await liveIn(page, "Another country");
   await expect(page.getByText("Unfortunately, Velvet Tasks Sync isn't available in your country yet.")).toBeVisible();
   await expect(page.getByRole("link", { name: "self-host Velvet" })).toHaveAttribute("href", /docs\/self-hosting\.md$/);
   await expect(page.getByRole("checkbox")).toHaveCount(0);
@@ -367,7 +367,7 @@ for (const closed of [false, true])
     await expect(page.getByText("Free. No card needed.")).toBeVisible();
     await page.getByRole("checkbox").check();
     await expect(create).toBeDisabled();
-    await liveIn(page, "Somewhere else");
+    await liveIn(page, "Another country");
     await expect(page.getByRole("link", { name: "self-host Velvet" })).toBeVisible();
     await expect(create).toBeDisabled();
     await liveIn(page, "United States");

@@ -5,6 +5,7 @@ import { AppBar, Box, Button, Container, IconButton, Toolbar, Tooltip, Typograph
 import GitHub from "@mui/icons-material/GitHub";
 import icon from "@/assets/icon.png";
 import { links } from "@/links";
+import { onSale } from "@/policy";
 import { ThemeToggle } from "./ThemeToggle";
 
 export function Nav() {
@@ -29,6 +30,9 @@ export function Nav() {
               Velvet
             </Typography>
           </Box>
+          <Button component={Link} href={links.pricing} color="inherit" sx={{ display: { xs: "none", sm: "inline-flex" } }}>
+            Pricing
+          </Button>
           <Button href={links.selfHost} color="inherit" sx={{ display: { xs: "none", sm: "inline-flex" } }}>
             Self-host
           </Button>
@@ -38,6 +42,11 @@ export function Nav() {
           <Button href={links.app} color="inherit">
             Sign in
           </Button>
+          {onSale && (
+            <Button href={links.subscribe} variant="contained" sx={{ display: { xs: "none", sm: "inline-flex" }, borderRadius: 999, boxShadow: "none" }}>
+              Try it free
+            </Button>
+          )}
           <Tooltip title="GitHub">
             <IconButton href={links.github} aria-label="Velvet on GitHub" color="inherit">
               <GitHub />

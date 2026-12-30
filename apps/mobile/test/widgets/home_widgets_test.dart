@@ -43,12 +43,12 @@ void main() {
   tearDown(() => dir.delete(recursive: true));
 
   File file() => File('${dir.path}/widgets.json');
-  Map<String, Object?> firstRow() {
-    final lists = widgets.content()['lists']! as List;
+  Future<Map<String, Object?>> firstRow() async {
+    final lists = (await widgets.content())['lists']! as List;
     return ((lists.last as Map)['rows'] as List).first as Map<String, Object?>;
   }
 
-  test('a row has its dates as they are, and its occurrence', () {
+  test('a row has its dates as they are, and its occurrence', () async {
     // 9:30 PM in New York on the 4th: already the 5th in UTC.
     final at = DateTime.utc(2026, 12, 5, 2, 30).millisecondsSinceEpoch;
     engine.views[list.key] = view(
@@ -66,7 +66,7 @@ void main() {
         ),
       ],
     );
-    expect(firstRow(), {
+    expect((await firstRow()), {
       'id': 'p',
       'key': 'p|$at',
       'title': 'Pills',
@@ -84,18 +84,18 @@ void main() {
       ],
     );
     final noon = DateTime.utc(2026, 12, 4, 17).millisecondsSinceEpoch;
-    expect(firstRow()['key'], 'r|$noon');
-    expect(firstRow().containsKey('at'), isFalse);
+    expect((await firstRow())['key'], 'r|$noon');
+    expect((await firstRow()).containsKey('at'), isFalse);
 
     // Only a deadline: its day is the occurrence.
     engine.views[list.key] = view(
       list,
       open: [node(item('Tax', id: 'x', deadline: '2026-12-04'))],
     );
-    expect(firstRow()['key'], 'x|$noon');
+    expect((await firstRow())['key'], 'x|$noon');
   });
 
-  test('subtasks follow their parent, completed ones left out', () {
+  test('subtasks follow their parent, completed ones left out', () async {
     engine.views[list.key] = view(
       list,
       open: [
@@ -105,7 +105,7 @@ void main() {
         ]),
       ],
     );
-    final l = (widgets.content()['lists']! as List).last as Map;
+    final l = ((await widgets.content())['lists']! as List).last as Map;
     expect((l['id'], l['name']), ('n:Errands', 'Errands'));
     final rows = (l['rows'] as List).cast<Map<String, Object?>>();
     expect(rows.map((r) => (r['title'], r['sub'])), [
@@ -114,9 +114,10 @@ void main() {
     ]);
   });
 
-  test('a row has its priority and all its tags', () {
-    List<Map<String, Object?>> rows() =>
-        (((widgets.content()['lists']! as List).last as Map)['rows'] as List)
+  test('a row has its priority and all its tags', () async {
+    Future<List<Map<String, Object?>>> rows() async =>
+        ((((await widgets.content())['lists']! as List).last as Map)['rows']
+                as List)
             .cast();
     engine.views[list.key] = view(
       list,
@@ -127,7 +128,7 @@ void main() {
         node(item('Milk', id: 'm')),
       ],
     );
-    expect(rows().map((r) => [r['priority'], r['tags']]), [
+    expect((await rows()).map((r) => [r['priority'], r['tags']]), [
       [
         'H',
         ['bank', 'home'],
@@ -138,57 +139,60 @@ void main() {
       ],
       [null, null],
     ]);
-    expect(rows().last.keys, ['id', 'key', 'title']);
+    expect((await rows()).last.keys, ['id', 'key', 'title']);
   });
 
-  test('in a list sorted by priority, the first of each has a heading', () {
-    engine.views[list.key] = view(
-      list,
-      open: [
-        node(item('Pay', priority: 'H'), [
-          item('Call', priority: 'L'),
-        ], const HeadingDto.priority('H')),
-        node(item('Rent', priority: 'H')),
-        // The user's own, spelled as another heading.
-        node(
-          item('Walk', priority: 'null'),
-          const [],
-          const HeadingDto.priority('null'),
-        ),
-        node(item('Milk'), const [], const HeadingDto.priority()),
-      ],
-    );
-    final l = (widgets.content()['lists']! as List).last as Map;
-    final rows = (l['rows'] as List).cast<Map<String, Object?>>();
-    expect(rows.map((r) => (r['title'], r['priority'], r['head'])), [
-      ('Pay', 'H', true),
-      ('Call', 'L', null),
-      ('Rent', 'H', null),
-      ('Walk', 'null', true),
-      ('Milk', null, true),
-    ]);
+  test(
+    'in a list sorted by priority, the first of each has a heading',
+    () async {
+      engine.views[list.key] = view(
+        list,
+        open: [
+          node(item('Pay', priority: 'H'), [
+            item('Call', priority: 'L'),
+          ], const HeadingDto.priority('H')),
+          node(item('Rent', priority: 'H')),
+          // The user's own, spelled as another heading.
+          node(
+            item('Walk', priority: 'null'),
+            const [],
+            const HeadingDto.priority('null'),
+          ),
+          node(item('Milk'), const [], const HeadingDto.priority()),
+        ],
+      );
+      final l = ((await widgets.content())['lists']! as List).last as Map;
+      final rows = (l['rows'] as List).cast<Map<String, Object?>>();
+      expect(rows.map((r) => (r['title'], r['priority'], r['head'])), [
+        ('Pay', 'H', true),
+        ('Call', 'L', null),
+        ('Rent', 'H', null),
+        ('Walk', 'null', true),
+        ('Milk', null, true),
+      ]);
 
-    // By date the widget has no headings.
-    engine.views[list.key] = view(
-      list,
-      open: [node(item('Milk'), const [], const HeadingDto.today())],
-    );
-    expect(firstRow().containsKey('head'), isFalse);
-  });
+      // By date the widget has no headings.
+      engine.views[list.key] = view(
+        list,
+        open: [node(item('Milk'), const [], const HeadingDto.today())],
+      );
+      expect((await firstRow()).containsKey('head'), isFalse);
+    },
+  );
 
-  test('a long list is cut', () {
+  test('a long list is cut', () async {
     engine.views[list.key] = view(
       list,
       open: [for (var i = 0; i < 201; i++) node(item('t$i'))],
     );
-    final l = (widgets.content()['lists']! as List).last as Map;
+    final l = ((await widgets.content())['lists']! as List).last as Map;
     expect((l['rows'] as List).length, maxWidgetRows);
     expect(l['more'], isTrue);
   });
 
   test('written when it changed, gone with the data', () async {
     await widgets.update();
-    expect(jsonDecode(await file().readAsString()), widgets.content());
+    expect(jsonDecode(await file().readAsString()), await widgets.content());
     expect(refreshes, 1);
     await widgets.update();
     expect(refreshes, 1);

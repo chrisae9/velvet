@@ -16,8 +16,8 @@ export const ENCRYPTED = "End-to-end encrypted.";
 export const FREE = "Free. No card needed.";
 /** Stripe adds tax to the prices, and shows it before the person pays. */
 export const TAX = "Plus tax, if any.";
-export const WHERE = "Where do you live?";
-export const ELSEWHERE = "Somewhere else";
+export const WHERE = "Country of residence";
+export const ELSEWHERE = "Another country";
 /** Before a link to {@link SELF_HOST}. */
 export const NOT_THERE = "Unfortunately, Velvet Tasks Sync isn't available in your country yet. We're making sure we comply with all local rules first. In the meantime, you can ";
 export const SELF_HOST = "https://github.com/porplehq/velvet/blob/main/docs/self-hosting.md";

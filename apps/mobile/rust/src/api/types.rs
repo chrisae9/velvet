@@ -791,6 +791,14 @@ impl From<core::agenda::AgendaView> for AgendaViewDto {
     }
 }
 
+/// Open tasks only: every list's `completed` is empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WidgetViewsDto {
+    pub starred: StarredViewDto,
+    pub lists: Vec<ListViewDto>,
+    pub agenda: AgendaViewDto,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReminderDto {
     pub task: String,

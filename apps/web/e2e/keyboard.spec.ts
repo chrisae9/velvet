@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { ListView } from "../src/core/generated/ListView";
-import { cliJoin, expect, holdMoves, openApp, test } from "./fixtures";
+import { cliJoin, expect, holdMoves, openApp, settle, test } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
@@ -244,6 +244,22 @@ for (const key of [".", "v"]) {
     await expect(page.getByRole("menu").getByRole("menuitem", { name: "Add deadline" })).toBeVisible();
   });
 }
+
+test("escape leaves the editor, saving, after a click on its empty space took the focus", async ({ freshPage: page }) => {
+  await openApp(page);
+  const c = card(page);
+  const editor = page.getByTestId("task-editor");
+  for (const typed of ["", "Typed"]) {
+    await c.getByRole("button", { name: "Add a task" }).click();
+    await page.keyboard.type(typed);
+    await settle(page);
+    await editor.click({ position: { x: 26, y: 20 } }); // the circle
+    await expect(page.locator("body")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(editor).toHaveCount(0);
+  }
+  await expect(rowTitles(c)).toHaveText(["Typed"]);
+});
 
 test("escape and shift+enter exit edit mode, enter adds, ctrl+alt+enter adds a subtask", async ({ freshPage: page }) => {
   await openApp(page);

@@ -54,6 +54,11 @@ List<String> ownPriorities() =>
 AgendaViewDto agenda({required String today}) =>
     RustLib.instance.api.crateApiEngineAgenda(today: today);
 
+/// What the home screen widgets show, from one state of the tasks. Not sync:
+/// the UI thread doesn't wait for it.
+Future<WidgetViewsDto> widgetViews({required String today}) =>
+    RustLib.instance.api.crateApiEngineWidgetViews(today: today);
+
 TaskItemDto? task({required String id}) =>
     RustLib.instance.api.crateApiEngineTask(id: id);
 

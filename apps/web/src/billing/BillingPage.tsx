@@ -19,7 +19,8 @@ import { CANCEL, COMING_SOON, ENCRYPTED, FREE, HEADING, type Interval, NO_SALES,
 const RECHECK_MS = 2000;
 const RECHECKS = 15;
 
-const codeOf = (e: unknown) => (e instanceof EngineError ? e.code : undefined);
+/** The billing routes are missing (a bare 404) on a server that sells nothing. */
+const codeOf = (e: unknown) => (e instanceof EngineError ? (e.code === "http_404" ? "not_found" : e.code) : undefined);
 
 function errorText(e: unknown): ReactNode {
   switch (codeOf(e)) {

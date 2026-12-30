@@ -33,9 +33,9 @@ export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
       }
       if (isTextEntry(e.target)) return;
       const { onCreate, onNewList, onShortcuts, undo } = latest.current;
-      if (!mod && !e.altKey && !e.shiftKey && e.key === "Escape" && location.pathname === "/search") {
-        // An editor open there, the focus tabbed out of it: Esc leaves the editor first (saving), as in it.
-        if (!leaveEditor()) closeSearch();
+      if (!mod && !e.altKey && !e.shiftKey && e.key === "Escape") {
+        // An editor open, the focus out of it (tabbed out, or a click on its empty space): Esc leaves the editor (saving), as in it.
+        if (!leaveEditor() && location.pathname === "/search") closeSearch();
       } else if (mod && !e.altKey && !e.shiftKey && e.key === "/") {
         e.preventDefault();
         onShortcuts();

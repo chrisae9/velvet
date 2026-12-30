@@ -45,8 +45,8 @@ export function followTag(change: TagChange): () => void {
 }
 
 /**
- * Leaves a result's open editor as Esc in it does, saving, wherever the focus is (tabbed out of it, in the search field).
- * False when no editor is open. Esc on the search page does this before it closes search, so an edit isn't lost.
+ * Leaves the open editor as Esc in it does, saving, wherever the focus is (out of it, in the search field). False when no
+ * editor is open. Esc on the search page does this before it closes search, so an edit isn't lost.
  */
 export function leaveEditor(): boolean {
   const editor = document.querySelector("[data-testid=task-editor]");

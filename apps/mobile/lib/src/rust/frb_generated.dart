@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1812695352;
+  int get rustContentHash => -1218710027;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -362,6 +362,8 @@ abstract class RustLibApi extends BaseApi {
     required String kind,
     String? code,
   });
+
+  Future<WidgetViewsDto> crateApiEngineWidgetViews({required String today});
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -2458,6 +2460,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argNames: ["server", "token", "clientId", "kind", "code"],
       );
 
+  @override
+  Future<WidgetViewsDto> crateApiEngineWidgetViews({required String today}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(today, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 70,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_widget_views_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiEngineWidgetViewsConstMeta,
+        argValues: [today],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineWidgetViewsConstMeta =>
+      const TaskConstMeta(debugName: "widget_views", argNames: ["today"]);
+
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -3020,6 +3050,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<ListSummaryDto> dco_decode_list_list_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_list_summary_dto).toList();
+  }
+
+  @protected
+  List<ListViewDto> dco_decode_list_list_view_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_list_view_dto).toList();
   }
 
   @protected
@@ -3901,6 +3937,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WidgetViewsDto dco_decode_widget_views_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return WidgetViewsDto(
+      starred: dco_decode_starred_view_dto(arr[0]),
+      lists: dco_decode_list_list_view_dto(arr[1]),
+      agenda: dco_decode_agenda_view_dto(arr[2]),
+    );
+  }
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_String(deserializer);
@@ -4546,6 +4595,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ListSummaryDto>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_list_summary_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ListViewDto> sse_decode_list_list_view_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ListViewDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_list_view_dto(deserializer));
     }
     return ans_;
   }
@@ -5680,6 +5743,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WidgetViewsDto sse_decode_widget_views_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_starred = sse_decode_starred_view_dto(deserializer);
+    var var_lists = sse_decode_list_list_view_dto(deserializer);
+    var var_agenda = sse_decode_agenda_view_dto(deserializer);
+    return WidgetViewsDto(
+      starred: var_starred,
+      lists: var_lists,
+      agenda: var_agenda,
+    );
+  }
+
+  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -6318,6 +6394,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_list_summary_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_list_view_dto(
+    List<ListViewDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_list_view_dto(item, serializer);
     }
   }
 
@@ -7256,5 +7344,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(1, serializer);
         sse_encode_i_64(field0, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_widget_views_dto(
+    WidgetViewsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_starred_view_dto(self.starred, serializer);
+    sse_encode_list_list_view_dto(self.lists, serializer);
+    sse_encode_agenda_view_dto(self.agenda, serializer);
   }
 }

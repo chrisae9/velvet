@@ -2,10 +2,8 @@ import type { ReactNode } from "react";
 import { Box, Container, Typography } from "@mui/material";
 import { Footer } from "./Sections";
 import { Nav } from "./Nav";
-import { policy } from "@/policy";
+import { onSale, policy } from "@/policy";
 
-// Velvet Tasks Sync isn't open yet: the policy pages say so until it is.
-const ON_SALE = false;
 const UPDATED = "December 24, 2026";
 
 const text = {
@@ -30,7 +28,7 @@ export function Article({ title, dated, children }: { title: string; dated?: boo
           {title}
         </Typography>
         {dated && <Typography sx={{ mt: 1.5, color: "text.secondary" }}>Last updated: {UPDATED}</Typography>}
-        {!ON_SALE && (
+        {!onSale && (
           <Box role="note" sx={{ mt: 3, p: 2.5, borderRadius: 2, bgcolor: "custom.navSelected", color: "custom.navSelectedText", lineHeight: 1.6 }}>
             Velvet Tasks Sync isn&apos;t on sale yet. This page describes how it will work when it opens, and may change before then.
           </Box>

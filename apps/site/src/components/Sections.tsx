@@ -13,7 +13,7 @@ import Check from "@mui/icons-material/Check";
 import ArrowForward from "@mui/icons-material/ArrowForward";
 import { installSnippet, links, porple } from "@/links";
 
-const sectionTitle = { fontSize: { xs: 30, md: 40 }, fontWeight: 500, letterSpacing: "-0.01em", lineHeight: 1.15 } as const;
+export const sectionTitle = { fontSize: { xs: 30, md: 40 }, fontWeight: 500, letterSpacing: "-0.01em", lineHeight: 1.15 } as const;
 
 const FEATURES = [
   {
@@ -95,7 +95,7 @@ export function ComingFromGoogleTasks() {
             Coming from Google&nbsp;Tasks?
           </Typography>
           <Typography sx={{ mt: 2, fontSize: 18, color: "text.secondary", lineHeight: 1.6 }}>
-            Velvet is a self-hosted alternative to Google Tasks. Bring your tasks with you in a few clicks.
+            Velvet is a private alternative to Google Tasks. Bring your tasks with you in a few clicks.
           </Typography>
         </Box>
         <Stack component="ul" spacing={2.5} sx={{ listStyle: "none", m: 0, p: 0 }}>
@@ -175,6 +175,8 @@ export function Footer() {
         </Typography>
         <Stack direction="row" useFlexGap component="nav" aria-label="Footer" sx={{ flexWrap: "wrap", columnGap: 3, rowGap: 1, maxWidth: 380 }}>
           {[
+            ["Pricing", links.pricing],
+            ["Manage subscription", links.subscribe],
             ["GitHub", links.github],
             ["Releases", links.releases],
             ["Docs", links.docs],

@@ -57,6 +57,10 @@ abstract class EngineApi {
 
   /// Every open task with a date or a deadline, grouped by day.
   AgendaViewDto agenda(String today);
+
+  /// Starred, every list (without completed tasks) and the agenda, made off
+  /// the UI thread.
+  Future<WidgetViewsDto> widgetViews(String today);
   TaskItemDto? task(String id);
 
   /// When the views next change within the day (epoch ms): a task's time
@@ -366,6 +370,10 @@ class RustEngineApi implements EngineApi {
 
   @override
   AgendaViewDto agenda(String today) => _guard(() => rust.agenda(today: today));
+
+  @override
+  Future<WidgetViewsDto> widgetViews(String today) =>
+      _guardAsync(() => rust.widgetViews(today: today));
 
   @override
   TaskItemDto? task(String id) => _guard(() => rust.task(id: id));

@@ -1373,6 +1373,11 @@ async fn note_replaced(s: &mut Mem, replaced: &mut Replaced) {
             replaced.retain(|(u, p, v, _)| (u, p, v) != (&uuid, &property, &value));
             let key = (uuid, property);
             let before = set.insert(key.clone(), timestamp);
+            // The same value again, as when two devices complete the same repeat,
+            // replaces nothing.
+            if old_value == value {
+                continue;
+            }
             if let Some(at) = before.or_else(|| journal.changed(key.0, &key.1)) {
                 let at = at.timestamp_nanos_opt().unwrap();
                 replaced.insert((key.0, key.1, old_value, at));
