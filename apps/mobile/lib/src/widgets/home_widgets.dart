@@ -70,7 +70,7 @@ class HomeWidgets {
     final old = await _file.exists() ? await _file.readAsString() : null;
     final next = _settings.mode == DeviceMode.welcome
         ? null
-        : jsonEncode(content());
+        : jsonEncode(await content());
     // Gone, but a killed run may have left a part of one.
     if (next == null && old == null) return _clear();
     if (next == old) return;
@@ -103,23 +103,19 @@ class HomeWidgets {
   }
 
   @visibleForTesting
-  Map<String, Object?> content() {
-    final today = todayYmd(_clock.now(), tz.local);
+  Future<Map<String, Object?>> content() async {
+    final views = await _engine.widgetViews(todayYmd(_clock.now(), tz.local));
     return {
       'lists': [
-        _list(starredWidgetId, 'Starred', _engine.starred(today).open),
-        for (final l in _engine.lists(today))
-          _list(
-            widgetListId(l.key),
-            l.name,
-            _engine.listView(l.key, today).open,
-          ),
+        _list(starredWidgetId, 'Starred', views.starred.open),
+        for (final l in views.lists)
+          _list(widgetListId(l.list.key), l.list.name, l.open),
       ],
       // Not read by the widgets: they draw times and what is late themselves, and
       // a change here has them do it again.
       'zone': tz.local.name,
       'agenda': _capped([
-        for (final d in _engine.agenda(today).days)
+        for (final d in views.agenda.days)
           for (final r in d.rows)
             {
               ..._row(r.task),

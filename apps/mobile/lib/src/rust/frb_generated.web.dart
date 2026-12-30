@@ -196,6 +196,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ListSummaryDto> dco_decode_list_list_summary_dto(dynamic raw);
 
   @protected
+  List<ListViewDto> dco_decode_list_list_view_dto(dynamic raw);
+
+  @protected
   List<NagDto> dco_decode_list_nag_dto(dynamic raw);
 
   @protected
@@ -445,6 +448,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WhenDto dco_decode_when_dto(dynamic raw);
 
   @protected
+  WidgetViewsDto dco_decode_widget_views_dto(dynamic raw);
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
@@ -648,6 +654,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ListSummaryDto> sse_decode_list_list_summary_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<ListViewDto> sse_decode_list_list_view_dto(SseDeserializer deserializer);
 
   @protected
   List<NagDto> sse_decode_list_nag_dto(SseDeserializer deserializer);
@@ -931,6 +940,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WhenDto sse_decode_when_dto(SseDeserializer deserializer);
 
   @protected
+  WidgetViewsDto sse_decode_widget_views_dto(SseDeserializer deserializer);
+
+  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -1191,6 +1203,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_list_summary_dto(
     List<ListSummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_list_view_dto(
+    List<ListViewDto> self,
     SseSerializer serializer,
   );
 
@@ -1562,6 +1580,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_when_dto(WhenDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_widget_views_dto(
+    WidgetViewsDto self,
+    SseSerializer serializer,
+  );
 }
 
 // Section: wire_class

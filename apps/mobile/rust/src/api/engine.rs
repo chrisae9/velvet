@@ -139,6 +139,22 @@ pub fn agenda(today: String) -> BridgeResult<AgendaViewDto> {
     Ok(velvet_core::agenda::agenda(&e.snapshot(), today, chrono::Utc::now()).into())
 }
 
+/// What the home screen widgets show, from one state of the tasks. Not sync:
+/// the UI thread doesn't wait for it.
+pub async fn widget_views(today: String) -> BridgeResult<WidgetViewsDto> {
+    let today = parse_date(&today)?;
+    let index = engine()?.snapshot();
+    let now = chrono::Utc::now();
+    Ok(WidgetViewsDto {
+        starred: views::starred(&index, today, now).into(),
+        lists: views::open_lists(&index, today, now)
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        agenda: velvet_core::agenda::agenda(&index, today, now).into(),
+    })
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn task(id: String) -> BridgeResult<Option<TaskItemDto>> {
     let id = parse_task_id(&id)?;
@@ -459,6 +475,47 @@ mod tests {
         assert_eq!(
             set_tz("Mars/Base".into()).await.unwrap_err().kind,
             "invalid_input"
+        );
+    }
+
+    /// Other tests share the store, so only this one's tasks are looked at.
+    #[tokio::test]
+    async fn widget_views_have_the_open_tasks_everywhere_they_belong() {
+        open_for_test().await;
+        let today = chrono::Utc::now().date_naive().to_string();
+        for title in ["Open widgetcheck", "Done widgetcheck"] {
+            let CommandDto::AddTask(mut n) = new_task(title) else {
+                unreachable!()
+            };
+            n.deadline = Some(today.clone());
+            n.starred = true;
+            let CommandOutputDto::Task(id) = exec(CommandDto::AddTask(n)).await.unwrap() else {
+                panic!("expected Task")
+            };
+            if title.starts_with("Done") {
+                exec(CommandDto::Complete { id }).await.unwrap();
+            }
+        }
+        let v = widget_views(today).await.unwrap();
+        let mine = |titles: Vec<String>| -> Vec<String> {
+            titles
+                .into_iter()
+                .filter(|t| t.ends_with("widgetcheck"))
+                .collect()
+        };
+        let nodes = |n: Vec<TaskNodeDto>| n.into_iter().map(|n| n.task.title).collect();
+        assert_eq!(mine(nodes(v.starred.open)), ["Open widgetcheck"]);
+        let my_tasks = v
+            .lists
+            .iter()
+            .find(|l| l.list.key == ListKeyDto::MyTasks)
+            .unwrap();
+        assert_eq!(mine(nodes(my_tasks.open.clone())), ["Open widgetcheck"]);
+        assert!(v.lists.iter().all(|l| l.completed.is_empty()));
+        let agenda = v.agenda.days.into_iter().flat_map(|d| d.rows);
+        assert_eq!(
+            mine(agenda.map(|r| r.task.title).collect()),
+            ["Open widgetcheck"]
         );
     }
 

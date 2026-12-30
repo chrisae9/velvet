@@ -273,6 +273,14 @@ class FakeEngineApi implements EngineApi {
     return agendaResult;
   }
 
+  /// The same tasks as [lists], [listView], [starred] and [agenda] give.
+  @override
+  Future<WidgetViewsDto> widgetViews(String today) async => WidgetViewsDto(
+    starred: starred(today),
+    lists: [for (final l in lists(today)) listView(l.key, today)],
+    agenda: agenda(today),
+  );
+
   @override
   TaskItemDto? task(String id) {
     calls.add('task:$id');
