@@ -137,3 +137,13 @@ test("signing in to an account without a subscription says so before it asks for
     await other.context().close();
   }
 });
+
+test("the subscription pages say so on a server that sells none", async ({ freshPage: page }) => {
+  await page.goto("/?test=1#/billing");
+  await expect(page.getByText("This server doesn't sell subscriptions.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await page.goto("/?test=1#/cancel");
+  await page.getByRole("textbox", { name: "Email" }).fill("a@example.test");
+  await page.getByRole("button", { name: "Send link" }).click();
+  await expect(page.getByText("This server doesn't sell subscriptions.")).toBeVisible();
+});
