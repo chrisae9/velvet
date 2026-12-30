@@ -478,6 +478,47 @@ mod tests {
         );
     }
 
+    /// Other tests share the store, so only this one's tasks are looked at.
+    #[tokio::test]
+    async fn widget_views_have_the_open_tasks_everywhere_they_belong() {
+        open_for_test().await;
+        let today = chrono::Utc::now().date_naive().to_string();
+        for title in ["Open widgetcheck", "Done widgetcheck"] {
+            let CommandDto::AddTask(mut n) = new_task(title) else {
+                unreachable!()
+            };
+            n.deadline = Some(today.clone());
+            n.starred = true;
+            let CommandOutputDto::Task(id) = exec(CommandDto::AddTask(n)).await.unwrap() else {
+                panic!("expected Task")
+            };
+            if title.starts_with("Done") {
+                exec(CommandDto::Complete { id }).await.unwrap();
+            }
+        }
+        let v = widget_views(today).await.unwrap();
+        let mine = |titles: Vec<String>| -> Vec<String> {
+            titles
+                .into_iter()
+                .filter(|t| t.ends_with("widgetcheck"))
+                .collect()
+        };
+        let nodes = |n: Vec<TaskNodeDto>| n.into_iter().map(|n| n.task.title).collect();
+        assert_eq!(mine(nodes(v.starred.open)), ["Open widgetcheck"]);
+        let my_tasks = v
+            .lists
+            .iter()
+            .find(|l| l.list.key == ListKeyDto::MyTasks)
+            .unwrap();
+        assert_eq!(mine(nodes(my_tasks.open.clone())), ["Open widgetcheck"]);
+        assert!(v.lists.iter().all(|l| l.completed.is_empty()));
+        let agenda = v.agenda.days.into_iter().flat_map(|d| d.rows);
+        assert_eq!(
+            mine(agenda.map(|r| r.task.title).collect()),
+            ["Open widgetcheck"]
+        );
+    }
+
     #[tokio::test]
     async fn search_agenda_and_starred_sort_through_the_bridge() {
         open_for_test().await;
