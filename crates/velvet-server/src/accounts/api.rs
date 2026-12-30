@@ -1086,7 +1086,10 @@ mod tests {
     /// Above it, the apps released with this server couldn't sync.
     #[test]
     fn the_oldest_app_is_not_above_this_version() {
-        let numbers = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap()).collect() };
+        let numbers = |v: &str| -> Vec<u64> {
+            let release = v.split('-').next().unwrap();
+            release.split('.').map(|n| n.parse().unwrap()).collect()
+        };
         let min = numbers(MIN_APP);
         assert_eq!(min.len(), 3);
         assert!(min <= numbers(env!("CARGO_PKG_VERSION")));

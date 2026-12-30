@@ -745,6 +745,8 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
             None => bail!("no server set: set VELVET_SERVER, or run `velvet login --server <url>`"),
         },
     };
+    // Before a pending key is settled.
+    min_app::supported(&api(&server)?).await?;
     // A `velvet key rotate` that didn't learn its commit's outcome.
     let finish_rotation = !from_env && settle_for_sync(dir, &server, &session).await?;
     let account = files::read_account(dir);
@@ -876,7 +878,6 @@ async fn sync_now(
     if !s.from_env {
         files::write_server(dir, &s.server, s.checked)?;
     }
-    min_app::supported(&api(&s.server)?).await?;
     let cfg = SyncConfig::session(&s.server, &s.session, s.client_id, &s.key, s.format, false);
     let with = cfg.clone();
     let result = match mode {

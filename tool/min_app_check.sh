@@ -11,10 +11,16 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 MIN="$(sed -n 's/^const MIN_APP: &str = "\(.*\)";$/\1/p' crates/velvet-server/src/accounts/api.rs)"
 NOW="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/velvet-server/Cargo.toml)"
 [ -n "$MIN" ] && [ -n "$NOW" ] || fail "can't read the versions"
-if ! git rev-parse -q --verify "refs/tags/v$MIN" > /dev/null && ! git fetch -q --depth 1 origin tag "v$MIN"; then
-  [ "$MIN" = "$NOW" ] || fail "no tag v$MIN"
-  echo "min app: $MIN isn't released yet, so there is nothing older to check"
-  exit 0
+if ! git rev-parse -q --verify "refs/tags/v$MIN" > /dev/null; then
+  asked=0
+  git ls-remote --exit-code --tags origin "refs/tags/v$MIN" > /dev/null || asked=$?
+  # 2: there is no such tag. Anything else is a failure to ask.
+  if [ "$asked" = 2 ] && [ "$MIN" = "$NOW" ]; then
+    echo "min app: $MIN isn't released yet, so there is nothing older to check"
+    exit 0
+  fi
+  [ "$asked" = 0 ] || fail "no tag v$MIN (git ls-remote: $asked)"
+  git fetch -q --depth 1 origin tag "v$MIN"
 fi
 
 WORK="$(mktemp -d)"

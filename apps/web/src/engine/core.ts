@@ -172,7 +172,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   const tooOld = async (server: string, again: boolean): Promise<boolean> => {
     const last = await get("minApp");
     const { known, too_old } = JSON.parse(await VelvetWasm.appCheck(server, last && J(last), Date.now(), again)) as AppCheck;
-    if (known !== null && known.asked_ms !== last?.asked_ms) await put("minApp", known);
+    // Not stored: asked again by the next sync.
+    if (known !== null && known.asked_ms !== last?.asked_ms) await put("minApp", known).catch((e: unknown) => console.error("velvet worker: minimum version not stored", e));
     return too_old;
   };
 
@@ -281,13 +282,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     if ([...ports.values()].some((p) => p.visible)) backgroundSync();
   }
 
-  /** A sync nobody asked for (timer, edit, focus): none while the server moved, the account is disabled or Velvet needs an update. */
+  /** A sync nobody asked for (timer, edit, focus): none while the server moved or the account is disabled. */
   function backgroundSync() {
     startup?.request();
   }
 
   function syncUnlessStopped() {
-    if (syncState.status === "moved" || syncState.status === "disabled" || syncState.status === "update_required") return;
+    if (syncState.status === "moved" || syncState.status === "disabled") return;
     syncNow();
   }
 
