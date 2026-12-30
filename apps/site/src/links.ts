@@ -5,6 +5,8 @@ const repo = "https://github.com/porplehq/velvet";
 
 export const links = {
   app: "https://velvettasks.app",
+  /** To subscribe, or to see and cancel a subscription. */
+  subscribe: "https://velvettasks.app/#/billing",
   github: repo,
   docs: `${repo}#readme`,
   selfHost: `${repo}/blob/main/docs/self-hosting.md`,
@@ -14,6 +16,7 @@ export const links = {
   contributing: `${repo}/blob/main/CONTRIBUTING.md`,
   issues: `${repo}/issues`,
   // This site.
+  pricing: "/#pricing",
   privacy: "/privacy",
   terms: "/terms",
   refunds: "/refunds",
