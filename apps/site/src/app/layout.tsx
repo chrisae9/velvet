@@ -4,13 +4,11 @@ import { AppRouterCacheProvider } from "@mui/material-nextjs/v16-appRouter";
 import CssBaseline from "@mui/material/CssBaseline";
 import InitColorSchemeScript from "@mui/material/InitColorSchemeScript";
 import { ThemeProvider } from "@mui/material/styles";
+import { description } from "@/policy";
 import { theme } from "@/theme";
 
 // Self-hosted at build time by next/font: visitors make no requests to a font service.
 const roboto = Roboto({ weight: ["300", "400", "500", "700"], subsets: ["latin"], display: "swap", variable: "--font-roboto" });
-
-const description =
-  "A simple to-do app for your phone and browser that works with Taskwarrior. End-to-end encrypted sync. Self-hosted in minutes. Open source.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://get.velvettasks.app"),

@@ -8,6 +8,7 @@ import webDark from "@docs/images/web-board_dark.png";
 import phoneLight from "@docs/images/phone-home_light.png";
 import phoneDark from "@docs/images/phone-home_dark.png";
 import { links } from "@/links";
+import { description, onSale } from "@/policy";
 import { Screenshot } from "./Screenshot";
 
 // Both screenshots sit in a box of fixed proportions, so the overlap scales with the page and never overflows.
@@ -44,11 +45,17 @@ export function Hero() {
           The last to-do app you&apos;ll ever need.
         </Typography>
         <Typography component="p" sx={{ mt: 2, mx: "auto", maxWidth: 640, fontSize: { xs: 16, md: 18 }, color: "text.secondary", lineHeight: 1.5 }}>
-          A simple to-do app for your phone and browser that works with Taskwarrior. End-to-end encrypted sync. Self-hosted in minutes. Open source.
+          {description}
         </Typography>
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 4.5, justifyContent: "center", alignItems: "center" }}>
-          <Button variant="contained" size="large" href={links.selfHost} startIcon={<Dns />} sx={{ px: 3, py: 1.25, borderRadius: 999, fontSize: 16, boxShadow: "none" }}>
-            Self-host Velvet
+          <Button
+            variant="contained"
+            size="large"
+            href={onSale ? links.subscribe : links.selfHost}
+            startIcon={onSale ? undefined : <Dns />}
+            sx={{ px: 3, py: 1.25, borderRadius: 999, fontSize: 16, boxShadow: "none" }}
+          >
+            {onSale ? "Try it free" : "Self-host Velvet"}
           </Button>
           <Button variant="outlined" size="large" href={links.latestRelease} startIcon={<Android />} sx={{ px: 3, py: 1.25, borderRadius: 999, fontSize: 16 }}>
             Download for Android
