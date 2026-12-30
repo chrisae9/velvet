@@ -39,7 +39,7 @@ export function Pricing() {
           Pricing
         </Typography>
         <Typography sx={{ mt: 2, textAlign: "center", fontSize: 18, color: "text.secondary", lineHeight: 1.6 }}>
-          Velvet is free on one device, with no account. To sync your devices, pick one:
+          Velvet is free to use, no account needed. To sync across devices, pick one:
         </Typography>
         <Box sx={{ mt: { xs: 4, md: 6 }, display: "grid", gap: 2.5, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" } }}>
           <Plan
