@@ -19,6 +19,7 @@ function failure(e: unknown): string {
     case "billing_unavailable":
       return NO_STRIPE;
     case "not_found":
+    case "http_404": // the billing routes are missing
       return NO_SALES;
     default:
       return errorText(e);

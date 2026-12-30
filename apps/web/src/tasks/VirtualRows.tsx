@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { defaultRangeExtractor, elementScroll, observeElementOffset, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { Box } from "@mui/material";
@@ -35,6 +35,12 @@ export function VirtualRows<E extends Entry>({ entries, keep = NONE, render, lab
   /** How far down the board's content the list starts. */
   const [margin, setMargin] = useState(0);
   const [printing, setPrinting] = useState(false);
+  // The first draw has only the rows on screen: All tasks draws every list at once. The others follow right after it.
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => startTransition(() => setDrawn(true)));
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   const kept = useMemo(() => {
     const keys = new Set(keep);
@@ -49,7 +55,7 @@ export function VirtualRows<E extends Entry>({ entries, keep = NONE, render, lab
     estimateSize: (i) => entries[i]!.estimate,
     getScrollElement: () => box.current?.closest("main") ?? null,
     initialRect: { width: 0, height: window.innerHeight },
-    overscan: OVERSCAN,
+    overscan: drawn ? OVERSCAN : 0,
     scrollMargin: margin,
     rangeExtractor,
     // A list can appear on a board that is already scrolled: take its position, rather than set it to this list's.
