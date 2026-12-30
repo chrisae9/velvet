@@ -22,6 +22,7 @@ use velvet_core::join::JoinMode;
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key};
 use velvet_core::link_device::{Joiner, LinkState, Linker, POLL};
 use velvet_core::linking::{LinkCode, Linked};
+use velvet_core::min_app;
 use velvet_core::pairing::SCHEME;
 use velvet_core::problem::{SyncProblem, why_sync_failed};
 use velvet_core::repair::{Need, Repair};
@@ -309,6 +310,7 @@ pub async fn login(engine: &Engine, dir: &Path, json: bool, args: LoginArgs) -> 
     };
     let device = args.device_name.clone().unwrap_or_else(default_device_name);
     let api = api(&server)?;
+    min_app::supported(&api).await?;
     let mut signed = api.login(&email, &password, &device, None).await;
     if let Err(VelvetError::Account { code, .. }) = &signed
         && code == "second_step_required"
@@ -743,6 +745,8 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
             None => bail!("no server set: set VELVET_SERVER, or run `velvet login --server <url>`"),
         },
     };
+    // Before a pending key is settled.
+    min_app::supported(&api(&server)?).await?;
     // A `velvet key rotate` that didn't learn its commit's outcome.
     let finish_rotation = !from_env && settle_for_sync(dir, &server, &session).await?;
     let account = files::read_account(dir);
@@ -1314,6 +1318,7 @@ pub async fn join(
     };
     let server = code.server();
     let device = device_name.clone().unwrap_or_else(default_device_name);
+    min_app::supported(&api(&server)?).await?;
     let mut joiner = Joiner::start(api(&server)?, &code, &device)
         .await
         .map_err(join_error)?;

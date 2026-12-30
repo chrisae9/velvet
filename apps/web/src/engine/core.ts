@@ -1,6 +1,7 @@
 // The engine host shared by the SharedWorker and dedicated-worker entry points.
 /// <reference types="vite/client" />
 import init, { DeviceJoiner, DeviceLinker, VelvetWasm } from "../../pkg/velvet_wasm.js";
+import type { AppCheck } from "../core/generated/AppCheck";
 import type { LinkState } from "../core/generated/LinkState";
 import type { Plan } from "../core/generated/Plan";
 import type { SyncFailure } from "../core/generated/SyncFailure";
@@ -167,13 +168,28 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   const knowsAccount = (clientId: string, last: string | null) => velvet.knowsAccount(clientId, last);
 
+  /** Whether the server dropped this version (see the core's `min_app`). */
+  const tooOld = async (server: string, again: boolean): Promise<boolean> => {
+    const last = await get("minApp");
+    const { known, too_old } = JSON.parse(await VelvetWasm.appCheck(server, last && J(last), Date.now(), again)) as AppCheck;
+    // Not stored: asked again by the next sync.
+    if (known !== null && known.asked_ms !== last?.asked_ms) await put("minApp", known).catch((e: unknown) => console.error("velvet worker: minimum version not stored", e));
+    return too_old;
+  };
+
   const signIn = createSignIn({
     settings,
     deviceName: webDeviceName(self.navigator.userAgent),
     normalizeServer: (s) => VelvetWasm.normalizeServer(s),
     info: async (server) => JSON.parse(await VelvetWasm.accountInfo(server)) as ServerInfo,
-    signup: (server, email, password, name, invite, free) => newSession(VelvetWasm.signup(server, email, password, name, invite, free && JSON.stringify(free))),
-    login: (server, email, password, name, second) => newSession(VelvetWasm.login(server, email, password, name, second.code, second.passkey && J(second.passkey))),
+    signup: async (server, email, password, name, invite, free) => {
+      await VelvetWasm.appSupported(server);
+      return newSession(VelvetWasm.signup(server, email, password, name, invite, free && JSON.stringify(free)));
+    },
+    login: async (server, email, password, name, second) => {
+      await VelvetWasm.appSupported(server);
+      return newSession(VelvetWasm.login(server, email, password, name, second.code, second.passkey && J(second.passkey)));
+    },
     link: async (code, name) => {
       const j = await DeviceJoiner.start(code, name);
       return { server: j.server, number: j.number, poll: async () => JSON.parse(await j.poll()) as LinkedSession | null };
@@ -215,6 +231,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       whySyncFailed: async (x, e) => JSON.parse(await velvet.whySyncFailed(x.server, x.token, x.account.clientId, e.kind, e.code)) as SyncFailure,
       rejoin,
       me,
+      tooOld,
       isMoved,
       started,
     });
@@ -265,13 +282,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     if ([...ports.values()].some((p) => p.visible)) backgroundSync();
   }
 
-  /** A sync nobody asked for (timer, edit, focus): none while the server moved, the account is disabled or Velvet needs an update. */
+  /** A sync nobody asked for (timer, edit, focus): none while the server moved or the account is disabled. */
   function backgroundSync() {
     startup?.request();
   }
 
   function syncUnlessStopped() {
-    if (syncState.status === "moved" || syncState.status === "disabled" || syncState.status === "update_required") return;
+    if (syncState.status === "moved" || syncState.status === "disabled") return;
     syncNow();
   }
 

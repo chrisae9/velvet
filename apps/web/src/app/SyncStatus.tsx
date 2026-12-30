@@ -81,7 +81,7 @@ export const syncOpensSettings = (s: SyncState): boolean => s.status === "signed
 
 /**
  * Top-bar sync indicator: a spinner while syncing, offline and error icons, else a quiet cloud. Click syncs now, or
- * opens Settings (`onSettings`) where the person has to act there ({@link syncOpensSettings}).
+ * opens Settings (`onSettings`) where the person has to act there ({@link syncOpensSettings}), or reloads to update Velvet.
  */
 export function SyncStatus({ onSettings }: { onSettings(): void }) {
   const engine = useEngine();
@@ -107,6 +107,7 @@ export function SyncStatus({ onSettings }: { onSettings(): void }) {
         aria-label={text}
         onClick={() => {
           if (syncOpensSettings(state)) onSettings();
+          else if (state.status === "update_required") location.reload();
           else void engine?.call({ op: "sync" }).catch((e: unknown) => console.error("sync failed", e));
         }}
         sx={{ color: syncNeedsAction(state) ? "error.main" : "text.secondary" }}

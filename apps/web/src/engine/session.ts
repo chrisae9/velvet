@@ -49,6 +49,8 @@ export type SessionDeps = {
   joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<PutBack>;
   rejoin(cfg: SessionConfig): Promise<Replayed>;
   me(server: string, token: string): Promise<Me>;
+  /** Whether the server dropped this version. `again`: ask it now, however recent its last answer is. */
+  tooOld(server: string, again: boolean): Promise<boolean>;
   /** Whether `server` redirects elsewhere (see {@link isMoved}). */
   isMoved(server: string): Promise<boolean>;
   /** Called once, before the first request. */
@@ -110,6 +112,7 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
   deps.started();
   let dropped = false;
   try {
+    if (await deps.tooOld(x.server, false)) return { status: "update_required" };
     const pending = await s.get("pendingKey");
     if (pending !== null) {
       const me = await deps.me(x.server, x.token);
@@ -170,9 +173,12 @@ async function failed(deps: SessionDeps, x: Signed, e: unknown): Promise<Attempt
       return { status: problem, ...(restored && { restored }) };
     case "offline":
       return { status: (await deps.isMoved(x.server)) ? "moved" : problem };
-    case "error":
-      return { status: problem, error: body };
+    case "update_required":
+      return { status: problem };
     default:
+      // The server may have dropped this version since it was last asked.
+      if (await deps.tooOld(x.server, true).catch(() => false)) return { status: "update_required" };
+      if (problem === "error") return { status: problem, error: body };
       return { status: problem, ...(message !== null && { message }) };
   }
 }

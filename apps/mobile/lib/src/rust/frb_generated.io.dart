@@ -47,6 +47,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AgendaViewDto dco_decode_agenda_view_dto(dynamic raw);
 
   @protected
+  AppCheckDto dco_decode_app_check_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -475,6 +478,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AgendaViewDto sse_decode_agenda_view_dto(SseDeserializer deserializer);
+
+  @protected
+  AppCheckDto sse_decode_app_check_dto(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -972,6 +978,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_agenda_view_dto(AgendaViewDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_app_check_dto(AppCheckDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);

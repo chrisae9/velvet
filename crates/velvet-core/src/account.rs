@@ -128,6 +128,9 @@ pub struct ServerInfo {
     /// Whether it sells sync.
     #[serde(default)]
     pub billing: bool,
+    /// The oldest app it supports (0.17 and later; see [`crate::min_app`]).
+    #[serde(default)]
+    pub min_app: Option<String>,
 }
 
 /// A new device session (`signup`, `login`, `pair/wait`).
@@ -520,6 +523,10 @@ fn signed_in(resp: &HttpResponse) -> Result<SignedIn> {
 impl<H: Http> AccountApi<H> {
     pub fn new(server: ServerUrl, http: H) -> AccountApi<H> {
         AccountApi { server, http }
+    }
+
+    pub fn server(&self) -> &ServerUrl {
+        &self.server
     }
 
     /// Sends `method <server>/account/api/<path>`; the answer if it is 2xx,
@@ -1297,6 +1304,7 @@ mod tests {
         .unwrap();
         assert!(!info.push);
         assert_eq!(info.vapid_public_key, None);
+        assert_eq!(info.min_app, None);
     }
 
     #[tokio::test]
@@ -1409,12 +1417,13 @@ mod tests {
             push: true,
             vapid_public_key: Some("K".into()),
             billing: false,
+            min_app: Some("0.16.0".into()),
         };
         assert_eq!(
             serde_json::to_value(&info).unwrap(),
             json!({
                 "signup": "open", "smtp": false, "email_confirmation": true, "version": "1",
-                "push": true, "vapid_public_key": "K", "billing": false,
+                "push": true, "vapid_public_key": "K", "billing": false, "min_app": "0.16.0",
             })
         );
 

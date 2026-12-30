@@ -114,6 +114,32 @@ impl VelvetWasm {
         to_json(&server_api(&server)?.info().await.map_err(js_err)?)
     }
 
+    /// Whether the server dropped this version: an `AppCheck`. `known_json`:
+    /// the `MinApp` of the last answer.
+    #[wasm_bindgen(js_name = appCheck)]
+    pub async fn app_check(
+        server: String,
+        known_json: Option<String>,
+        now_ms: f64,
+        again: bool,
+    ) -> Res<String> {
+        let known = match known_json {
+            Some(json) => Some(parse("minimum version", &json)?),
+            None => None,
+        };
+        let api = server_api(&server)?;
+        let out = velvet_core::min_app::check(&api, known, now_ms as i64, again).await;
+        to_json(&out.map_err(js_err)?)
+    }
+
+    /// Fails with `update_required` when the server dropped this version.
+    #[wasm_bindgen(js_name = appSupported)]
+    pub async fn app_supported(server: String) -> Res<()> {
+        velvet_core::min_app::supported(&server_api(&server)?)
+            .await
+            .map_err(js_err)
+    }
+
     /// `{token, client_id, key_format}` of a new account's device session.
     /// `free_json`: a `FreeLink`.
     pub async fn signup(
@@ -615,6 +641,9 @@ pub struct DeviceJoiner {
 impl DeviceJoiner {
     pub async fn start(code: String, device_name: String) -> Res<DeviceJoiner> {
         let code = LinkCode::parse(&code).map_err(js_err)?;
+        velvet_core::min_app::supported(&api(&code.server()))
+            .await
+            .map_err(js_err)?;
         let joiner = Joiner::start(api(&code.server()), &code, &device_name)
             .await
             .map_err(js_err)?;

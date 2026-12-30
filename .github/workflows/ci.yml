@@ -89,6 +89,8 @@ jobs:
       # accounts; CI is set, so a missing binary fails them.
       - run: cargo build -p velvet-server
       - run: cargo test --workspace
+      - name: The oldest supported app syncs with this server
+        run: tool/min_app_check.sh
       - name: Perf budgets (fails when no perf test ran)
         shell: bash
         run: |

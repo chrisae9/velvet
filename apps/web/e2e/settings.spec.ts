@@ -202,3 +202,24 @@ test("a dot on Settings says the server's version differs, and Settings says whi
   await expect(about.getByText("999.0.0")).toBeVisible();
   await expect(about.getByText(/different versions.*Reload this page/)).toBeVisible();
 });
+
+test("a version that the server dropped stops syncing, and goes on once the server supports it again", async ({ freshPage: page }) => {
+  let min: string | null = null;
+  await routeSync(page, syncTarget);
+  await page.route("**/sync/**/info", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...((await response.json()) as object), min_app: min } });
+  });
+  await openApp(page);
+  const synced = page.getByRole("button", { name: /^Synced / });
+  await expect(synced).toBeVisible();
+  // As if it was asked over an hour ago.
+  min = "999.0.0";
+  await writeSettings(page, { minApp: { server: `${new URL(page.url()).origin}/sync`, min: null, asked_ms: 0 } });
+  await synced.click();
+  await expect(page.getByRole("button", { name: "Update Velvet to keep syncing" })).toBeVisible();
+  // Nobody asks for this sync: the page is only looked at again.
+  min = null;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(synced).toBeVisible();
+});

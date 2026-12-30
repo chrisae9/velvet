@@ -15,6 +15,20 @@ import 'types.dart';
 Future<ServerInfoDto> accountInfo({required String server}) =>
     RustLib.instance.api.crateApiAccountAccountInfo(server: server);
 
+/// Whether the server dropped this version. `known`: what the last check gave
+/// to keep.
+Future<AppCheckDto> appCheck({
+  required String server,
+  String? known,
+  required PlatformInt64 nowMs,
+  required bool again,
+}) => RustLib.instance.api.crateApiAccountAppCheck(
+  server: server,
+  known: known,
+  nowMs: nowMs,
+  again: again,
+);
+
 /// A new account and this device's session on it.
 Future<SignedInDto> signup({
   required String server,

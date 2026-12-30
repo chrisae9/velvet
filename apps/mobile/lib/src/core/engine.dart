@@ -98,6 +98,15 @@ abstract class EngineApi {
 
   /// The server's `GET info`.
   Future<ServerInfoDto> accountInfo(String server);
+
+  /// Whether the server dropped this version. [known]: what the last check gave
+  /// to keep. [again]: ask the server now, however recent its last answer is.
+  Future<AppCheckDto> appCheck(
+    String server,
+    String? known,
+    DateTime now, {
+    required bool again,
+  });
   Future<SignedInDto> signup(
     String server,
     String email,
@@ -434,6 +443,21 @@ class RustEngineApi implements EngineApi {
   @override
   Future<ServerInfoDto> accountInfo(String server) =>
       _guardAsync(() => account.accountInfo(server: server));
+
+  @override
+  Future<AppCheckDto> appCheck(
+    String server,
+    String? known,
+    DateTime now, {
+    required bool again,
+  }) => _guardAsync(
+    () => account.appCheck(
+      server: server,
+      known: known,
+      nowMs: now.millisecondsSinceEpoch,
+      again: again,
+    ),
+  );
 
   @override
   Future<SignedInDto> signup(

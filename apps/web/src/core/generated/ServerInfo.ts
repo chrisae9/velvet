@@ -19,4 +19,8 @@ vapid_public_key: string | null,
 /**
  * Whether it sells sync.
  */
-billing: boolean, };
+billing: boolean, 
+/**
+ * The oldest app it supports (0.17 and later; see [`crate::min_app`]).
+ */
+min_app: string | null, };

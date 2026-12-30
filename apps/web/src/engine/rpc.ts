@@ -35,7 +35,8 @@ export type SyncState = {
    * `subscription_required`, `subscription_lapsed`: the account never had a subscription, or it ended (see `message`).
    * `error`: the sync failed for another reason (storage, an answer Velvet can't read); the next one tries again.
    * `moved`: the server redirects elsewhere (reload to follow it). `update_required`: the data is from a newer Velvet (writes and
-   * syncs stop until this one is updated; reading keeps working). `moved`, `disabled` and `update_required` stop background syncs.
+   * syncs stop until this one is updated; reading keeps working), or the server dropped this version (only syncs stop).
+   * `moved` and `disabled` stop background syncs; `update_required` doesn't, as the server may support this version again.
    */
   status: "idle" | "syncing" | "local" | "moved" | SyncProblem;
   lastSyncedMs: number | null;

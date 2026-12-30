@@ -357,6 +357,24 @@ class FakeEngineApi implements EngineApi {
     () => serverInfoResult,
   );
 
+  /// What [appCheck] answers, and the `again` of each call (not in
+  /// [accountCalls]: most syncs answer it from what is stored).
+  AppCheckDto appCheckResult = const AppCheckDto(tooOld: false);
+  Object? appCheckError;
+  final List<bool> appChecks = [];
+
+  @override
+  Future<AppCheckDto> appCheck(
+    String server,
+    String? known,
+    DateTime now, {
+    required bool again,
+  }) async {
+    appChecks.add(again);
+    if (appCheckError case final e?) throw e;
+    return appCheckResult;
+  }
+
   @override
   Future<SignedInDto> signup(
     String server,

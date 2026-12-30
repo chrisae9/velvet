@@ -50,6 +50,7 @@ function fakes(initial: Partial<SettingsMap>, over: Partial<SessionDeps> = {}) {
     },
     // (The core's own tests cover its answers.)
     whySyncFailed: (_x, e) => Promise.resolve(why(e.kind === "sync_unreachable" ? "offline" : "error")),
+    tooOld: () => Promise.resolve(false),
     isMoved: () => {
       log.push("isMoved");
       return Promise.resolve(false);
@@ -225,6 +226,44 @@ describe("pendingOutcome", () => {
     expect(pendingOutcome(NEW_ID, ID, true, ID)).toBe("drop");
     expect(pendingOutcome(NEW_ID, ID, false, OTHER)).toBe("drop");
     expect(pendingOutcome(NEW_ID, ID, true, null)).toBe("keep");
+  });
+});
+
+describe("a version the server dropped", () => {
+  it("syncs nothing", async () => {
+    const { log, deps } = fakes(signedIn, { tooOld: () => Promise.resolve(true) });
+    expect(await syncAttempt(deps)).toEqual({ status: "update_required" });
+    expect(log).toEqual(["started"]);
+  });
+  it("is asked about again after a refused sync", async () => {
+    const asked: boolean[] = [];
+    const tooOld = (_server: string, again: boolean) => {
+      asked.push(again);
+      return Promise.resolve(again);
+    };
+    const refused = { syncSession: () => Promise.reject(err("sync_rejected")), whySyncFailed: () => Promise.resolve(why("rejected")) };
+    expect(await syncAttempt(fakes(signedIn, { ...refused, tooOld }).deps)).toEqual({ status: "update_required" });
+    expect(asked).toEqual([false, true]);
+  });
+  it("isn't asked about after a sync that found no server", async () => {
+    const asked: boolean[] = [];
+    const tooOld = (_server: string, again: boolean) => {
+      asked.push(again);
+      return Promise.resolve(false);
+    };
+    const { deps } = fakes(signedIn, { syncSession: () => Promise.reject(err("sync_unreachable")), tooOld });
+    expect(await syncAttempt(deps)).toEqual({ status: "offline" });
+    expect(asked).toEqual([false]);
+  });
+  it("that can't be confirmed is the failure itself", async () => {
+    const { log, deps } = fakes(signedIn, { tooOld: () => Promise.reject(err("sync_unreachable")) });
+    expect(await syncAttempt(deps)).toEqual({ status: "offline" });
+    expect(log).toEqual(["started", "isMoved"]);
+  });
+  it("doesn't hide why the sync failed when it can't be asked again", async () => {
+    const tooOld = (_server: string, again: boolean) => (again ? Promise.reject(err("account")) : Promise.resolve(false));
+    const { deps } = fakes(signedIn, { syncSession: () => Promise.reject(err("sync_rejected")), whySyncFailed: () => Promise.resolve(why("rejected")), tooOld });
+    expect(await syncAttempt(deps)).toEqual({ status: "rejected" });
   });
 });
 
