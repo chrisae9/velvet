@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
 import '../../util/moves.dart';
@@ -134,6 +135,10 @@ class _ReorderableTasksState extends State<ReorderableTasks>
 
   GlobalKey _keyOf(String id) => _keys.putIfAbsent(id, GlobalKey.new);
 
+  /// Each task's row as last built, and what it was built from. A change
+  /// brings every task anew; a row that shows the same is not built again.
+  final _slots = <String, (TaskItemDto, Object, Widget)>{};
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -177,6 +182,7 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     _drop = flatRows(widget.open);
     final ids = {for (final r in _flat) r.task?.id};
     _keys.removeWhere((id, _) => !ids.contains(id));
+    _slots.removeWhere((id, _) => !ids.contains(id));
   }
 
   @override
@@ -427,6 +433,19 @@ class _ReorderableTasksState extends State<ReorderableTasks>
 
   Widget _slot(TaskItemDto t, bool isSub, bool held, Color card) {
     final lifted = _active == t.id;
+    final from = (
+      isSub,
+      held,
+      lifted,
+      card,
+      widget.enabled,
+      widget.today,
+      tz.local, // the labels' times
+    );
+    if (_slots[t.id] case (final task, final was, final slot)?
+        when was == from && sameTask(task, t)) {
+      return slot;
+    }
     final row = TaskRow(t, isSubtask: isSub, held: held);
     Widget child = Material(
       color: card,
@@ -442,7 +461,9 @@ class _ReorderableTasksState extends State<ReorderableTasks>
         child: child,
       );
     }
-    return KeyedSubtree(key: _keyOf(t.id), child: child);
+    final slot = KeyedSubtree(key: _keyOf(t.id), child: child);
+    _slots[t.id] = (t, from, slot);
+    return slot;
   }
 
   /// A row of the list, sliding into place after a change (see [FlipScope]).

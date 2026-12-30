@@ -16,28 +16,35 @@ class Held {
   final String? successor;
 }
 
-TaskItemDto _done(TaskItemDto t) => t.completed
-    ? t
-    : TaskItemDto(
-        id: t.id,
-        title: t.title,
-        details: t.details,
-        list: t.list,
-        parent: t.parent,
-        when: t.when,
-        overdue: t.overdue,
-        deadline: t.deadline,
-        starred: t.starred,
-        completed: true,
-        completedAt: t.completedAt,
-        repeat: t.repeat,
-        repeatText: t.repeatText,
-        next: t.next,
-        nag: t.nag,
-        priority: t.priority,
-        tags: t.tags,
-        created: t.created,
-      );
+TaskItemDto _copy(TaskItemDto t, {bool? completed, List<String>? tags}) =>
+    TaskItemDto(
+      id: t.id,
+      title: t.title,
+      details: t.details,
+      list: t.list,
+      parent: t.parent,
+      when: t.when,
+      overdue: t.overdue,
+      deadline: t.deadline,
+      starred: t.starred,
+      completed: completed ?? t.completed,
+      completedAt: t.completedAt,
+      repeat: t.repeat,
+      repeatText: t.repeatText,
+      next: t.next,
+      nag: t.nag,
+      priority: t.priority,
+      tags: tags ?? t.tags,
+      created: t.created,
+    );
+
+TaskItemDto _done(TaskItemDto t) => t.completed ? t : _copy(t, completed: true);
+
+/// Whether [a] and [b] are equal. Their own == compares the tags as objects,
+/// and every refresh brings new ones.
+bool sameTask(TaskItemDto a, TaskItemDto b) =>
+    identical(a, b) ||
+    listEquals(a.tags, b.tags) && a == _copy(b, tags: a.tags);
 
 /// Every task id among [nodes], subtasks included.
 Set<String> idsOf(List<TaskNodeDto> nodes) => {
