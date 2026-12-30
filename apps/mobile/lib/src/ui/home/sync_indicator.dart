@@ -5,6 +5,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
+import '../common/undo_snackbar.dart';
 import '../scope.dart';
 
 /// The one-line description of [status] (the web's `syncText`, without the
@@ -58,9 +59,30 @@ bool needsAction(SyncStatus status) => switch (status) {
   SyncStatus.rotationInProgress => false,
 };
 
+/// Where a new version is.
+final releaseUrl = Uri.parse(
+  'https://github.com/porplehq/velvet/releases/latest',
+);
+
+/// What a tap on a status that [needsAction] opens: Settings, or the new
+/// version.
+Future<void> _act(BuildContext context, SyncStatus status) async {
+  if (status != SyncStatus.updateRequired) {
+    await context.push('/settings');
+    return;
+  }
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await VelvetScope.of(context).io.openUrl(releaseUrl);
+  } on Object {
+    showNote(messenger, "Couldn't open $releaseUrl");
+  }
+}
+
 /// The sync status as an icon at the top left (the web's top-bar button). Its
-/// text is the tooltip and what a screen reader says. A tap syncs, or opens
-/// Settings for a status that [needsAction]. Nothing in local mode.
+/// text is the tooltip and what a screen reader says. A tap syncs, or for a
+/// status that [needsAction] opens Settings or the new version. Nothing in
+/// local mode.
 class SyncIcon extends StatelessWidget {
   const SyncIcon({super.key});
 
@@ -105,7 +127,7 @@ class SyncIcon extends StatelessWidget {
             excludeFromSemantics: true,
             child: IconButton(
               onPressed: isError
-                  ? () => context.push('/settings')
+                  ? () => _act(context, status)
                   : () => sync.syncNow(reason: 'icon'),
               icon: Icon(
                 icon,
@@ -121,7 +143,7 @@ class SyncIcon extends StatelessWidget {
 }
 
 /// A status that [needsAction] in words, under the title; it links to
-/// Settings. Nothing otherwise.
+/// Settings or the new version. Nothing otherwise.
 class SyncError extends StatefulWidget {
   const SyncError({super.key});
 
@@ -159,7 +181,7 @@ class _SyncErrorState extends State<SyncError> {
         return Semantics(
           liveRegion: true,
           child: InkWell(
-            onTap: () => context.push('/settings'),
+            onTap: () => _act(context, sync.status),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
               child: SizedBox(

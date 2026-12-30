@@ -122,6 +122,7 @@ mod tests {
         crate::sync::ServerProbe::export_all().unwrap();
         crate::problem::SyncFailure::export_all().unwrap();
         crate::account::ServerInfo::export_all().unwrap();
+        crate::min_app::AppCheck::export_all().unwrap();
         crate::account::Me::export_all().unwrap();
         crate::account::SessionInfo::export_all().unwrap();
         crate::link_device::LinkState::export_all().unwrap();

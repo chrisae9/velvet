@@ -78,7 +78,9 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 ### Each release
 
 1. Bump `version` in `pubspec.yaml` (for example `0.3.0+1` to `0.3.1+2`; the
-   number after `+` is the Android versionCode and must increase). Merge it.
+   number after `+` is the Android versionCode and must increase), and
+   `version` in the `Cargo.toml` of `velvet-core`, `velvet-cli` and
+   `velvet-server` (a test compares them). Merge it.
 2. Check the release build on a real phone first, because the resource shrinker
    only runs in release builds: on `main`, `flutter build apk --release
    --split-per-abi`, install `app-arm64-v8a-release.apk`, and check that a

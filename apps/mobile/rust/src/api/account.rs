@@ -9,6 +9,7 @@ use velvet_core::account::{AccountApi, Http, HttpRequest, HttpResponse, ReqwestH
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_raw};
 use velvet_core::link_device::{Joiner, Linker};
 use velvet_core::linking::{LinkCode, Linked};
+use velvet_core::min_app::{self, MinApp};
 use velvet_core::sync::{ServerUrl, Session, SyncConfig, session_url};
 
 /// A [`SessionConfigDto`], checked. Rust only.
@@ -54,6 +55,27 @@ pub async fn account_info(server: String) -> BridgeResult<ServerInfoDto> {
     on_own_thread(move || async move { Ok(api.info().await?.into()) }).await
 }
 
+/// Whether the server dropped this version. `known`: what the last check gave
+/// to keep.
+pub async fn app_check(
+    server: String,
+    known: Option<String>,
+    now_ms: i64,
+    again: bool,
+) -> BridgeResult<AppCheckDto> {
+    let api = server_api(&server)?;
+    // (One that can't be read is asked for again.)
+    let known = known.as_deref().and_then(MinApp::from_text);
+    on_own_thread(move || async move {
+        let out = min_app::check(&api, known, now_ms, again).await?;
+        Ok(AppCheckDto {
+            known: out.known.map(|k| k.to_text()),
+            too_old: out.too_old,
+        })
+    })
+    .await
+}
+
 /// A new account and this device's session on it.
 pub async fn signup(
     server: String,
@@ -64,6 +86,7 @@ pub async fn signup(
 ) -> BridgeResult<SignedInDto> {
     let api = server_api(&server)?;
     on_own_thread(move || async move {
+        min_app::supported(&api).await?;
         Ok(api
             .signup(&email, &password, &device_name, invite.as_deref(), None)
             .await?
@@ -82,6 +105,7 @@ pub async fn login(
 ) -> BridgeResult<SignedInDto> {
     let api = server_api(&server)?;
     on_own_thread(move || async move {
+        min_app::supported(&api).await?;
         Ok(api
             .login(&email, &password, &device_name, code.as_deref())
             .await?
@@ -317,6 +341,7 @@ pub async fn join_start(code: String, device_name: String) -> BridgeResult<Joini
     let parsed = LinkCode::parse(&code)?;
     on_own_thread(move || async move {
         let api = one_call_api(parsed.server());
+        min_app::supported(&api).await?;
         let joiner = Joiner::start(api, &parsed, &device_name).await?;
         let to_show = JoiningDto {
             server: joiner.server().as_str().to_string(),

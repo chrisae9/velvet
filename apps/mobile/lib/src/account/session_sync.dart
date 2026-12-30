@@ -38,7 +38,8 @@ enum SyncStatus {
   disabled,
 
   /// The data is from a newer Velvet: this one reads it but neither writes
-  /// nor syncs until it is updated.
+  /// nor syncs until it is updated. Or the server dropped this version, which
+  /// only stops the sync.
   updateRequired,
 }
 
@@ -320,11 +321,31 @@ class _Run {
   _Run(this.x);
 }
 
+/// Whether the server dropped this version. [again]: ask it now.
+Future<bool> _tooOld(
+  SessionDeps deps,
+  String server, {
+  bool again = false,
+}) async {
+  final s = deps.settings;
+  final r = await deps.engine.appCheck(
+    server,
+    s.minApp,
+    deps.clock.now(),
+    again: again,
+  );
+  if (r.known != s.minApp) s.minApp = r.known;
+  return r.tooOld;
+}
+
 /// The attempt's requests: the pending key's settle, then the join or the
 /// sync. Throws the request's error; [run] keeps the adopted session.
 Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
   final s = deps.settings;
   final engine = deps.engine;
+  if (await _tooOld(deps, run.x.server)) {
+    return const Attempt(SyncStatus.updateRequired);
+  }
   final pending = await deps.secrets.pendingKey.read();
   if (pending != null) {
     final me = await engine.me(run.x.server, run.x.token);
@@ -427,6 +448,18 @@ Future<Attempt> _failed(SessionDeps deps, SignedSession x, Object e) async {
     // The key and the tasks stay; a session stored meanwhile stays too.
     if (await deleteSessionIf(deps.secrets, x.token) && why.restored) {
       deps.settings.serverRestored = true;
+    }
+  }
+  if (status != SyncStatus.offline &&
+      status != SyncStatus.signedOut &&
+      status != SyncStatus.updateRequired) {
+    // The server may have dropped this version since it was last asked.
+    try {
+      if (await _tooOld(deps, x.server, again: true)) {
+        return const Attempt(SyncStatus.updateRequired);
+      }
+    } on Object {
+      // What failed is all there is to say.
     }
   }
   return Attempt(

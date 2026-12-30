@@ -1,6 +1,7 @@
 // The worker's settings store: IndexedDB `velvet-settings`, object store `kv`, one value per name. Only the worker
 // reads it: the session token and the encryption key never leave the worker this way.
 
+import type { MinApp } from "../core/generated/MinApp";
 import type { WaitingEdit } from "./waitingEdits";
 
 /** The account this device signs in to (never the token or the key). */
@@ -26,6 +27,8 @@ export type SettingsMap = {
   pendingKey: PendingKey;
   /** The server was restored to before this device's key, until the next sign-in. */
   serverRestored: true;
+  /** The oldest app the server supports, as it last said. */
+  minApp: MinApp;
   /** Welcome's "Use on this device only". */
   mode: "local";
   /** Edits stored until they have run (see waitingEdits.ts). */
@@ -62,6 +65,7 @@ const valid: { [K in SettingName]: (v: unknown) => v is SettingsMap[K] } = {
   lastUid: isString,
   lastEmail: isString,
   serverRestored: (v): v is true => v === true,
+  minApp: (v): v is MinApp => isObject(v) && isString(v.server) && (v.min === null || isString(v.min)) && typeof v.asked_ms === "number",
   mode: (v): v is "local" => v === "local",
   account: (v): v is AccountRecord =>
     isObject(v) && isString(v.email) && isString(v.clientId) && v.keyFormat === 2,

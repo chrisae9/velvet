@@ -3,8 +3,12 @@
 //! doesn't keep anyone out.
 
 use crate::account::{AccountApi, Http};
-use crate::error::Result;
+use crate::error::{Result, VelvetError};
 use serde::{Deserialize, Serialize};
+
+/// The version of the app this is built into. Compiled in: an Android
+/// background sync can't ask the system for it.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How long an answer counts.
 const KEEP_MS: i64 = 60 * 60 * 1000;
@@ -12,15 +16,30 @@ const KEEP_MS: i64 = 60 * 60 * 1000;
 /// What a server last said. The app stores it, so a background sync knows it
 /// too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct MinApp {
     pub server: String,
     /// `None` from a server that names no minimum.
     pub min: Option<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub asked_ms: i64,
+}
+
+impl MinApp {
+    /// For an app that stores text.
+    pub fn to_text(&self) -> String {
+        serde_json::json!(self).to_string()
+    }
+
+    /// `None` for anything [`MinApp::to_text`] didn't write.
+    pub fn from_text(text: &str) -> Option<MinApp> {
+        serde_json::from_str(text).ok()
+    }
 }
 
 /// The answer of [`check`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct AppCheck {
     /// To store for the next check.
     pub known: Option<MinApp>,
@@ -43,7 +62,17 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(out)
 }
 
-/// Whether this app (`app`: its version) is too old for the server. Asks it
+/// Fails with `UpdateRequired` when the server has dropped this version: for a
+/// sign-in, before it sends anything. A server that can't be asked doesn't stop
+/// it here.
+pub async fn supported<H: Http>(api: &AccountApi<H>) -> Result<()> {
+    if check(api, None, 0, false).await?.too_old {
+        return Err(VelvetError::UpdateRequired);
+    }
+    Ok(())
+}
+
+/// Whether this app is too old for the server. Asks it
 /// when `known` is over an hour old, with `again` (a sync just failed), and
 /// always before saying yes: the server may have been put back.
 ///
@@ -52,7 +81,16 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
 /// no, so it never holds up a sync.
 pub async fn check<H: Http>(
     api: &AccountApi<H>,
+    known: Option<MinApp>,
+    now_ms: i64,
+    again: bool,
+) -> Result<AppCheck> {
+    check_as(APP_VERSION, api, known, now_ms, again).await
+}
+
+async fn check_as<H: Http>(
     app: &str,
+    api: &AccountApi<H>,
     known: Option<MinApp>,
     now_ms: i64,
     again: bool,
@@ -94,12 +132,28 @@ pub async fn check<H: Http>(
 mod tests {
     use super::*;
     use crate::account::{HttpRequest, HttpResponse};
-    use crate::error::VelvetError;
     use crate::sync::ServerUrl;
     use std::cell::Cell;
 
     const URL: &str = "http://h.example/sync";
     const NOW: i64 = 10 * KEEP_MS;
+
+    /// One left behind would be too old for a server that names the new one.
+    #[test]
+    fn every_part_has_the_apps_version() {
+        let read = |path: &str| {
+            let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+            std::fs::read_to_string(format!("{root}{path}")).unwrap()
+        };
+        let pubspec = read("apps/mobile/pubspec.yaml");
+        let app = pubspec.lines().find_map(|l| l.strip_prefix("version: "));
+        assert_eq!(app.unwrap().split('+').next(), Some(APP_VERSION));
+        for name in ["velvet-cli", "velvet-server"] {
+            let manifest = read(&format!("crates/{name}/Cargo.toml"));
+            let line = format!("version = \"{APP_VERSION}\"");
+            assert!(manifest.lines().any(|l| l == line), "{name}");
+        }
+    }
 
     #[test]
     fn only_a_lower_version_is_too_old() {
@@ -174,8 +228,16 @@ mod tests {
             asked: Cell::new(0),
         };
         let api = AccountApi::new(ServerUrl::parse(URL).unwrap(), &server);
-        let out = check(&api, "0.16.0", known, NOW, again).await;
+        let out = check_as("0.16.0", &api, known, NOW, again).await;
         (out, server.asked.get())
+    }
+
+    #[test]
+    fn stored_as_text() {
+        for k in [known(None, 1), known(Some("0.16.0"), NOW)] {
+            assert_eq!(MinApp::from_text(&k.as_ref().unwrap().to_text()), k);
+        }
+        assert_eq!(MinApp::from_text("0.16.0"), None);
     }
 
     #[tokio::test]

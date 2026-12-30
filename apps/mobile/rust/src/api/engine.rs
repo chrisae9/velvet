@@ -667,6 +667,7 @@ mod tests {
         send(clear());
         send(super::super::keys::check_moved_session(cfg()));
         send(a::account_info(s()));
+        send(a::app_check(s(), None, 0, false));
         send(a::signup(s(), s(), s(), s(), None));
         send(a::login(s(), s(), s(), s(), None));
         send(a::link_start(s(), s()));

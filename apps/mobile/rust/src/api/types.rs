@@ -1582,6 +1582,13 @@ impl From<core::account::ServerInfo> for ServerInfoDto {
     }
 }
 
+/// The core's `AppCheck`; `known` is for the next check (opaque).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppCheckDto {
+    pub known: Option<String>,
+    pub too_old: bool,
+}
+
 /// `GET me`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeDto {

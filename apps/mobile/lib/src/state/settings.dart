@@ -156,6 +156,10 @@ class AppSettings extends ChangeNotifier {
   int? get lastMoveCheck => _prefs.getInt('lastMoveCheck');
   set lastMoveCheck(int? v) => _put('lastMoveCheck', v);
 
+  /// The oldest app the server supports, as it last said (the core's).
+  String? get minApp => _prefs.getString('minApp');
+  set minApp(String? v) => _put('minApp', v);
+
   /// The host the server moved to, until the notice has been shown once.
   String? get movedNotice => _prefs.getString('movedNotice');
   set movedNotice(String? v) => _put('movedNotice', v);

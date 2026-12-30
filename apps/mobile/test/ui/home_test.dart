@@ -9,6 +9,7 @@ import 'package:velvet/src/ui/home/task_row.dart';
 import 'package:velvet/src/ui/theme.dart';
 
 import '../support/fake_engine.dart';
+import '../support/fake_io.dart';
 import '../support/pump_app.dart';
 
 /// A synced device's account (signed in).
@@ -486,15 +487,21 @@ void main() {
     expect(find.textContaining('Check Settings'), findsNothing);
   });
 
-  testWidgets('data from a newer Velvet says to update', (tester) async {
+  testWidgets('an app that is too old says to update, and a tap opens the new '
+      'version', (tester) async {
+    final io = FakeDeviceIo();
     await pumpVelvet(
       tester,
       _twoLists(),
       account: _account,
       status: SyncStatus.updateRequired,
+      io: io,
     );
-    expect(find.text('Update Velvet to keep syncing'), findsOneWidget);
     expect(find.textContaining('Check Settings'), findsNothing);
+    await tester.tap(find.text('Update Velvet to keep syncing'));
+    await tester.tap(find.byIcon(Icons.error_outline));
+    await tester.pumpAndSettle();
+    expect(io.opened, [releaseUrl, releaseUrl]);
   });
 
   testWidgets('rejected_shows_an_error_state', (tester) async {

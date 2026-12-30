@@ -251,6 +251,34 @@ void main() {
       expect((await syncAttempt(r.deps)).status, SyncStatus.updateRequired);
     });
 
+    test('a version the server dropped makes no request', () async {
+      final r = await rig();
+      r.engine.appCheckResult = const AppCheckDto(known: 'k', tooOld: true);
+      final a = await syncAttempt(r.deps);
+      expect(a.status, SyncStatus.updateRequired);
+      expect(a.synced, isFalse);
+      expect(r.log, isEmpty);
+      expect(r.settings.minApp, 'k');
+      expect(r.backend.values['session'], token);
+    });
+
+    test('a refused sync asks again whether the server dropped it', () async {
+      final r = await rig();
+      r.engine
+        ..fail('syncSession', err('sync_rejected'))
+        ..answer('me', me(id));
+      expect((await syncAttempt(r.deps)).status, SyncStatus.rejected);
+      expect(r.engine.appChecks, [false, true]);
+    });
+
+    test('an unconfirmed "too old" is the failure itself', () async {
+      final r = await rig();
+      r.engine.appCheckError = err('sync_unreachable');
+      expect((await syncAttempt(r.deps)).status, SyncStatus.offline);
+      expect(r.engine.appChecks, [false]);
+      expect(r.log.where((l) => l.startsWith('syncSession')), isEmpty);
+    });
+
     test('unreachable is offline', () async {
       final r = await rig();
       r.engine.fail('syncSession', err('sync_unreachable'));
